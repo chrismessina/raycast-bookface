@@ -105,18 +105,28 @@ export function UpdateRequiredEmpty({ gate, onRetry }: { gate?: VersionGate; onR
   );
 }
 
-export function ErrorEmpty({ message }: { message: string }) {
+export function ErrorEmpty({
+  message,
+  rateLimited,
+  onRetry,
+}: {
+  message: string;
+  rateLimited?: boolean;
+  onRetry?: () => void;
+}) {
   // Strip at the sink so no caller can leak raw CLI ANSI control bytes
   // (the `Ø[K` artifact) into the surface.
   const clean = stripAnsi(message);
   return (
     <List.EmptyView
-      icon={Icon.ExclamationMark}
-      title="Search Failed"
+      icon={rateLimited ? Icon.Clock : Icon.ExclamationMark}
+      title={rateLimited ? "Rate Limited" : "Search Failed"}
       description={clean}
       actions={
         <ActionPanel>
+          {rateLimited && onRetry ? <ReloadAction onRetry={onRetry} /> : null}
           <Action.CopyToClipboard title="Copy Error" content={clean} />
+          {!rateLimited && onRetry ? <ReloadAction onRetry={onRetry} /> : null}
         </ActionPanel>
       }
     />
@@ -170,18 +180,30 @@ Run \`${LOGIN_COMMAND}\` in your terminal to authenticate with Bookface, then **
   );
 }
 
-export function ErrorDetail({ message, onRetry }: { message: string; onRetry?: () => void }) {
+export function ErrorDetail({
+  message,
+  onRetry,
+  rateLimited,
+}: {
+  message: string;
+  onRetry?: () => void;
+  rateLimited?: boolean;
+}) {
   // Strip at the sink so no caller can leak raw CLI ANSI control bytes
   // (the `Ø[K` artifact) into the surface.
   const clean = stripAnsi(message);
-  const markdown = `# Something went wrong\n\n\`\`\`\n${clean}\n\`\`\``;
+  const markdown = rateLimited
+    ? `# Rate Limited\n\nBookface limits how fast the YC CLI can make requests. ${clean}`
+    : `# Something went wrong\n\n\`\`\`\n${clean}\n\`\`\``;
   return (
     <Detail
       markdown={markdown}
       actions={
         <ActionPanel>
+          {/* A rate limit is fixed by waiting, so retrying leads there. */}
+          {rateLimited && onRetry ? <ReloadAction onRetry={onRetry} /> : null}
           <Action.CopyToClipboard title="Copy Error" content={clean} />
-          {onRetry ? <ReloadAction onRetry={onRetry} /> : null}
+          {!rateLimited && onRetry ? <ReloadAction onRetry={onRetry} /> : null}
         </ActionPanel>
       }
     />

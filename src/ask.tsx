@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Action, ActionPanel, Detail, Form, Icon, useNavigation } from "@raycast/api";
+import { Action, ActionPanel, Detail, Form, Icon, Keyboard, useNavigation } from "@raycast/api";
 import { createDeeplink, DeeplinkType, FormValidation, useCachedPromise, useForm } from "@raycast/utils";
 import { useRecentSearches } from "./hooks/use-recent-searches";
 import { ErrorDetail, MissingCliDetail, NotAuthedDetail } from "./lib/empty-states";
@@ -121,7 +121,7 @@ function AnswerView({ question }: { question: string }) {
     if (data.kind === "missing-cli") return <MissingCliDetail onRetry={revalidate} />;
     if (data.kind === "not-authed") return <NotAuthedDetail onRetry={revalidate} />;
     if (data.kind === "update-required") return <UpdateYcCli gate={data.gate} onRetry={revalidate} />;
-    return <ErrorDetail message={data.message} onRetry={revalidate} />;
+    return <ErrorDetail message={data.message} rateLimited={data.rateLimited} onRetry={revalidate} />;
   }
 
   const response = data?.ok ? data.data.response : null;
@@ -142,7 +142,7 @@ function AnswerView({ question }: { question: string }) {
               title="Continue with YC Agent"
               url={continueYcUrl}
               icon={Icon.Globe}
-              shortcut={{ modifiers: ["cmd"], key: "n" }}
+              shortcut={Keyboard.Shortcut.Common.New}
             />
           ) : null}
           {response ? (

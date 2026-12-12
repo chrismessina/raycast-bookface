@@ -1,6 +1,8 @@
+import { Fragment } from "react";
 import { Action, ActionPanel, Detail, Icon } from "@raycast/api";
 import { useCachedPromise } from "@raycast/utils";
 import { ErrorDetail, MissingCliDetail, NotAuthedDetail } from "./lib/empty-states";
+import { statusTag } from "./lib/records";
 import type { Me } from "./lib/types";
 import { runYc } from "./lib/yc";
 import { UpdateYcCli } from "./views/updater";
@@ -16,7 +18,7 @@ export default function Command() {
     if (data.kind === "missing-cli") return <MissingCliDetail onRetry={revalidate} />;
     if (data.kind === "not-authed") return <NotAuthedDetail onRetry={revalidate} />;
     if (data.kind === "update-required") return <UpdateYcCli gate={data.gate} onRetry={revalidate} />;
-    return <ErrorDetail message={data.message} onRetry={revalidate} />;
+    return <ErrorDetail message={data.message} rateLimited={data.rateLimited} onRetry={revalidate} />;
   }
 
   const me = data.data;
@@ -36,13 +38,26 @@ export default function Command() {
           <Detail.Metadata.Label title="Username" text={`@${me.hnid}`} />
           {me.email ? <Detail.Metadata.Label title="Email" text={me.email} /> : null}
           <Detail.Metadata.Label title="User ID" text={String(me.id)} />
-          {companies.length > 0 ? (
-            <Detail.Metadata.TagList title="YC Companies">
-              {companies.map((c) => (
-                <Detail.Metadata.TagList.Item key={c.id} text={`${c.name} (${c.batch})`} />
-              ))}
-            </Detail.Metadata.TagList>
-          ) : null}
+          {me.yc_staff ? <Detail.Metadata.Label title="Role" text="YC Staff" /> : null}
+          {companies.length > 0 ? <Detail.Metadata.Separator /> : null}
+          {companies.map((c) => (
+            <Fragment key={c.id}>
+              <Detail.Metadata.Link
+                title={`${c.name} (${c.batch})`}
+                target={`https://bookface.ycombinator.com/company/${c.id}`}
+                text="View on Bookface"
+              />
+              {/* status and current_founder arrived in yc 0.0.32; an older CLI omits them. */}
+              {c.status || c.current_founder !== undefined ? (
+                <Detail.Metadata.TagList title="Status">
+                  {c.status ? <Detail.Metadata.TagList.Item {...statusTag(c.status)} /> : null}
+                  {c.current_founder !== undefined ? (
+                    <Detail.Metadata.TagList.Item text={c.current_founder ? "Current Founder" : "Former Founder"} />
+                  ) : null}
+                </Detail.Metadata.TagList>
+              ) : null}
+            </Fragment>
+          ))}
           <Detail.Metadata.Separator />
           <Detail.Metadata.Link title="Profile" target={profileUrl} text="View on Bookface" />
         </Detail.Metadata>
