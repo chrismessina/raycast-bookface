@@ -9,6 +9,8 @@
 - A post's **Author** and a company's or founder's **Partner** in the details panel open that person inside Raycast, and **View Gustaf** (and the like) appears among a record's actions. Founders listed on a company and companies listed on a profile link to Bookface.
 - Company status is a colored tag (Active, Inactive, Acquired, Public), including in **YC Account**.
 - **Show Sidebar** / **Hide Sidebar** (⌘⇧D) replaces Toggle Sidebar, and remembers your choice.
+- **Hide Details** (⌘⇧Y) clears the details rows from the sidebar so a post or article gets the whole sidebar. It's remembered for each kind of record.
+- A search made only of exclusions (`-stripe`) says so in the list header, since Bookface reads a leading `-` as NOT and returns nearly everything else.
 - Shows "Searching Bookface…" while results load, instead of "No Results".
 - Debug Logging now includes the CLI's response (truncated, with sensitive values redacted).
 - CSV export now saves every match, as sequential files of up to 1,000 rows each (`yc-fintech-yc-companies-2026-12-08-143205-part-1.csv`, …), with a live row counter. Before, it saved only the first 10 rows. **Copy as CSV** copies the first 1,000 rows.

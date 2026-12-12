@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { countOf, failToast, getErrorMessage } from "@chrismessina/raycast-kit";
 import { createContext, useContext } from "react";
 import { Action, ActionPanel, Clipboard, Icon, Keyboard, List, showInFinder, showToast, Toast } from "@raycast/api";
+import { useCachedState } from "@raycast/utils";
 import { UpdateYcCli } from "../views/updater";
 import { exportTypedSearchCsv, ROWS_PER_FILE } from "./csv-export";
 import {
@@ -174,10 +175,24 @@ type RecordListItemProps = {
 // One search result. Enter opens the record inside Raycast from the data the
 // row already has, with no CLI call. "Open on Bookface" is the fallback, then
 // the related records (fetched only if not already downloaded).
+// One remembered Details choice per kind of record, the same for an untyped
+// and a typed row ("yc_company-1" and "company-1" are both companies).
+function recordKind(model: RecordModel): string {
+  const prefix = model.key.slice(0, model.key.lastIndexOf("-"));
+  if (prefix === "yc_company" || prefix === "non_yc_company") return "company";
+  if (prefix === "comment") return "post";
+  if (prefix === "knowledge_base") return "startup_library";
+  return prefix;
+}
+
 export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordListItemProps) {
   // The sidebar and actions show everything held for this record, not only
   // what this row's search returned. The row's own title and accessories stay.
   const display = heldRecord(model);
+  // Show/Hide Details drops the metadata rows so long prose gets the whole
+  // sidebar. Remembered per kind of record: hiding them on posts leaves
+  // companies alone.
+  const [showMetadata, setShowMetadata] = useCachedState(`show-details-${recordKind(model)}`, true);
   const target =
     model.enrich && model.ref ? (
       <RecordScreen recordRef={model.ref} fallback={model} />
@@ -194,7 +209,7 @@ export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordL
         isShowingDetail ? (
           <List.Item.Detail
             markdown={display.markdown}
-            metadata={<ListMetadata metadata={display.metadata} url={display.url} />}
+            metadata={showMetadata ? <ListMetadata metadata={display.metadata} url={display.url} /> : undefined}
           />
         ) : undefined
       }
@@ -209,6 +224,14 @@ export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordL
               shortcut={{ modifiers: ["cmd", "shift"], key: "d" }}
               onAction={toggleDetail}
             />
+            {isShowingDetail ? (
+              <Action
+                title={showMetadata ? "Hide Details" : "Show Details"}
+                icon={Icon.AlignLeft}
+                shortcut={{ modifiers: ["cmd", "shift"], key: "y" }}
+                onAction={() => setShowMetadata((v) => !v)}
+              />
+            ) : null}
           </ActionPanel.Section>
           <RelatedActions related={display.related} partners={display.partners} />
           <ActionPanel.Section>

@@ -249,6 +249,11 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
               />
             );
           }
+          // Bookface reads a leading "-" as NOT, so a query made only of
+          // exclusions matches nearly everything. Say so in the header.
+          const excluding = exclusionLabel(debouncedQuery);
+          const withExcluding = (count: string | undefined) =>
+            [excluding, count].filter(Boolean).join(" · ") || undefined;
           const item = (m: RecordModel) => (
             <RecordListItem key={m.key} model={m} isShowingDetail={showDetail} toggleDetail={toggleDetail} />
           );
@@ -256,14 +261,20 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
             return (
               <List.Section
                 title={filterLabel(typedFilter)}
-                subtitle={typedTotal !== undefined ? countOf(typedTotal, "match", { plural: "matches" }) : undefined}
+                subtitle={withExcluding(
+                  typedTotal !== undefined ? countOf(typedTotal, "match", { plural: "matches" }) : undefined,
+                )}
               >
                 {typedModels.map(item)}
               </List.Section>
             );
           }
           return sections.map((s) => (
-            <List.Section key={s.type} title={SEARCH_TYPE_LABELS[s.type]} subtitle={String(s.models.length)}>
+            <List.Section
+              key={s.type}
+              title={SEARCH_TYPE_LABELS[s.type]}
+              subtitle={withExcluding(String(s.models.length))}
+            >
               {s.models.map(item)}
             </List.Section>
           ));
@@ -362,4 +373,12 @@ const FILTER_VALUES: FilterValue[] = [ALL_FILTER, ...SEARCH_TYPE_ORDER, "staff"]
 
 function parseFilterArgument(value: string | undefined): FilterValue {
   return FILTER_VALUES.find((f) => f === value) ?? ALL_FILTER;
+}
+
+// "Excluding “stripe”" when every word of the query is an exclusion ("-stripe"),
+// else undefined. A query mixing terms and exclusions reads as expected.
+function exclusionLabel(query: string): string | undefined {
+  const words = query.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || !words.every((w) => w.length > 1 && w.startsWith("-"))) return undefined;
+  return `Excluding ${words.map((w) => `“${w.slice(1)}”`).join(", ")}`;
 }
