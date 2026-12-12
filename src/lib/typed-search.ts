@@ -168,7 +168,7 @@ function postModel(r: Record<string, string>): RecordModel {
   if (r.views_count) accessories.push({ text: `${Number(r.views_count).toLocaleString()} views` });
   if (posted) accessories.push({ text: posted });
   return {
-    key: `post-${r.id}`,
+    key: `${r.item_type === "Comment" ? "comment" : "post"}-${r.id}`,
     title,
     url: link?.url ?? `https://bookface.ycombinator.com/posts/${r.id}`,
     icon: avatarIcon(r["user.avatar_thumb"], SEARCH_TYPE_ICONS.post),

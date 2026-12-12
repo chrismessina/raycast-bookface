@@ -7,9 +7,9 @@ import { Action, ActionPanel, Clipboard, Icon, Keyboard, List, showInFinder, sho
 import { UpdateYcCli } from "../views/updater";
 import { exportTypedSearchCsv, ROWS_PER_FILE } from "./csv-export";
 import {
-  cachedRecord,
   CachedRecordDetail,
   CopyActions,
+  heldRecord,
   ListMetadata,
   RecordScreen,
   RelatedActions,
@@ -177,7 +177,7 @@ type RecordListItemProps = {
 export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordListItemProps) {
   // The sidebar and actions show everything held for this record, not only
   // what this row's search returned. The row's own title and accessories stay.
-  const display = (model.ref && cachedRecord(model.ref)) || model;
+  const display = heldRecord(model);
   const target =
     model.enrich && model.ref ? (
       <RecordScreen recordRef={model.ref} fallback={model} />

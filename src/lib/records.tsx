@@ -361,7 +361,7 @@ export function modelFromItem(item: SearchItem): RecordModel {
       if (a.details) lines.push("", a.details);
       return {
         key: `deal-${a.id}`,
-        title: truncate(a.title, 90),
+        title: a.title,
         url: item.path,
         icon: SEARCH_TYPE_ICONS.deal,
         viewTitle: "View Deal",
@@ -560,14 +560,16 @@ export function RecordDetail({ model, isLoading }: { model: RecordModel; isLoadi
   );
 }
 
-// Records already downloaded this session, by person or company id. Opening
+// Records already downloaded this session, by person or company id, or by
+// post, deal or article id (the same ids in untyped and typed results). Opening
 // one again, or following a "View …" action to a record a search already
 // returned, renders from here with no CLI call. In memory only, so nothing
 // outlives the command (and nothing private survives a logout).
 //
 // Each source is kept separately and merged on read, so whichever arrived
 // first, nothing is lost:
-// - rich: an untyped search result (prose, founders, roles);
+// - rich: an untyped search result (prose, founders, roles, a post's top
+//   comment, a deal's details, an article's body);
 // - typed: a typed search row (Status, Team Size, Website, partners);
 // - staff: a YC staff row (Title, Email, Teams, assistant). It is not a
 //   profile, so an entry holding only staff facts still counts as not yet
@@ -576,11 +578,15 @@ type CacheSource = "rich" | "typed" | "staff";
 type CachedSources = Partial<Record<CacheSource, RecordModel>>;
 const recordCache = new Map<string, CachedSources>();
 const cacheKey = (ref: Pick<RecordRef, "kind" | "id">) => `${ref.kind}-${ref.id}`;
+// Content records have no RecordRef; their model key ("post-123") is the
+// same in both result shapes. Typed comment rows ("comment-…") stay out.
+const CONTENT_KEY = /^(post|deal|startup_library|knowledge_base)-\d+$/;
+const modelCacheKey = (m: RecordModel) => (m.ref ? cacheKey(m.ref) : CONTENT_KEY.test(m.key) ? m.key : undefined);
 
 export function rememberRecords(models: RecordModel[], source: "rich" | "typed"): void {
   for (const m of models) {
-    if (!m.ref) continue;
-    const key = cacheKey(m.ref);
+    const key = modelCacheKey(m);
+    if (!key) continue;
     recordCache.set(key, { ...recordCache.get(key), [m.enrich ? "staff" : source]: m });
   }
 }
@@ -618,10 +624,17 @@ function cachedProfile(ref: Pick<RecordRef, "kind" | "id">): RecordModel | undef
   return sources && (sources.rich || sources.typed) ? mergeSources(sources) : undefined;
 }
 
+// The fullest version of this row's record the session holds, else the row.
+export function heldRecord(model: RecordModel): RecordModel {
+  const key = modelCacheKey(model);
+  const sources = key ? recordCache.get(key) : undefined;
+  return (sources && mergeSources(sources)) || model;
+}
+
 // A result row's own view: the fullest version of the record this session has
 // downloaded, read when the view opens, else the row itself. No CLI call.
 export function CachedRecordDetail({ model }: { model: RecordModel }) {
-  return <RecordDetail model={(model.ref && cachedRecord(model.ref)) || model} />;
+  return <RecordDetail model={heldRecord(model)} />;
 }
 
 function matches(item: SearchItem, ref: RecordRef): boolean {

@@ -14,6 +14,7 @@
 - CSV export now saves every match, as sequential files of up to 1,000 rows each (`yc-fintech-yc-companies-2026-12-08-143205-part-1.csv`, …), with a live row counter. Before, it saved only the first 10 rows. **Copy as CSV** copies the first 1,000 rows.
 - **Export YC Companies** now leaves out non-YC companies; **Export Non-YC Companies** is available separately.
 - Fewer rate-limit errors: a record already loaded opens with no new request, identical requests in flight are made once, and a short rate limit is waited out before any error shows. A longer one shows a **Rate Limited** screen with **Reload** first.
+- Posts, deals, and Startup Library articles you've already seen keep everything they showed: a post found under **All** still shows its top comment when you open it again from **Posts**.
 - Export waits out the server's rate limit and resumes on its own, instead of failing partway.
 - Errors from YC CLI 0.0.32 now read as plain messages instead of raw JSON. A login that is missing a permission routes to the sign-in screen.
 - Export is available for every type you can search by type: YC and Non-YC Companies, People (founders), Posts, Deals, and Startup Library.
