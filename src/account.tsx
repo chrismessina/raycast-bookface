@@ -1,8 +1,8 @@
 import { Fragment } from "react";
 import { Action, ActionPanel, Detail, Icon } from "@raycast/api";
 import { useCachedPromise } from "@raycast/utils";
-import { ErrorDetail, MissingCliDetail, NotAuthedDetail } from "./lib/empty-states";
-import { statusTag } from "./lib/records";
+import { YcFailureDetail } from "./lib/empty-states";
+import { companyUrl, fullName as joinName, statusTag, userUrl } from "./lib/format";
 import type { Me } from "./lib/types";
 import { runYc } from "./lib/yc";
 import { UpdateYcCli } from "./views/updater";
@@ -14,16 +14,11 @@ export default function Command() {
 
   if (!data) return <Detail isLoading={isLoading} markdown="" />;
 
-  if (!data.ok) {
-    if (data.kind === "missing-cli") return <MissingCliDetail onRetry={revalidate} />;
-    if (data.kind === "not-authed") return <NotAuthedDetail onRetry={revalidate} />;
-    if (data.kind === "update-required") return <UpdateYcCli gate={data.gate} onRetry={revalidate} />;
-    return <ErrorDetail message={data.message} rateLimited={data.rateLimited} onRetry={revalidate} />;
-  }
+  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
 
   const me = data.data;
-  const profileUrl = `https://bookface.ycombinator.com/user/${me.id}`;
-  const fullName = `${me.first_name} ${me.last_name}`.trim();
+  const profileUrl = userUrl(me.id);
+  const fullName = joinName(me.first_name, me.last_name);
   const companies = me.yc_companies ?? [];
 
   const markdown = `# ${fullName}\n\nLogged in to Bookface as **@${me.hnid}**.`;
@@ -44,7 +39,7 @@ export default function Command() {
             <Fragment key={c.id}>
               <Detail.Metadata.Link
                 title={`${c.name} (${c.batch})`}
-                target={`https://bookface.ycombinator.com/company/${c.id}`}
+                target={companyUrl(c.id)}
                 text="View on Bookface"
               />
               {/* status and current_founder arrived in yc 0.0.32; an older CLI omits them. */}

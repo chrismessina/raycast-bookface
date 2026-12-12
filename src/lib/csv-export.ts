@@ -1,7 +1,8 @@
+import { getErrorMessage } from "@chrismessina/raycast-kit/errors";
 import { logger } from "@chrismessina/raycast-logger";
-import { CSV_PAGE_SIZE, runTypedCsvPage, type TypedSpec } from "./typed-search";
+import { CSV_PAGE_SIZE, runTypedCsvPage, type CsvSpec } from "./typed-search";
 import type { Me } from "./types";
-import { cliStateFingerprint, runYc } from "./yc";
+import { cliState, runYc, sameCliState, sleep, type CliState } from "./yc";
 
 const log = logger.child("[csv-export]");
 
@@ -44,10 +45,6 @@ export class CsvExportError extends Error {
   }
 }
 
-type CsvTypedSpec = Extract<TypedSpec, { format: "csv" }>;
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 const LOGIN_CHANGED = "Your YC login or CLI changed during the export. Start it again.";
 
 // One export reads every page as the user and CLI it started with: a login
@@ -56,9 +53,7 @@ const LOGIN_CHANGED = "Your YC login or CLI changed during the export. Start it 
 // token refresh. So a change to it is checked against `yc me` (one call, only
 // when the file changed), and the export continues if the user is the same.
 // A different yc binary (`yc update`) always stops it.
-type ExportIdentity = { fingerprint: string; userId: number | undefined };
-
-const binaryPart = (fingerprint: string) => fingerprint.slice(fingerprint.indexOf("|") + 1);
+type ExportIdentity = { state: CliState; userId: number | undefined };
 
 async function currentUserId(): Promise<number | undefined> {
   const me = await runYc<Me>(["me", "--json"]);
@@ -68,25 +63,25 @@ async function currentUserId(): Promise<number | undefined> {
 // undefined when the CLI state can't be read: the export then runs unchecked,
 // as runYc does for sharing and retries.
 async function startIdentity(): Promise<ExportIdentity | undefined> {
-  const fingerprint = cliStateFingerprint();
-  if (fingerprint === undefined) return undefined;
-  return { fingerprint, userId: await currentUserId() };
+  const state = cliState();
+  if (state === undefined) return undefined;
+  return { state, userId: await currentUserId() };
 }
 
 async function assertSameIdentity(identity: ExportIdentity | undefined): Promise<void> {
   if (!identity) return;
-  const now = cliStateFingerprint();
-  if (now === identity.fingerprint) return;
-  if (now === undefined || binaryPart(now) !== binaryPart(identity.fingerprint) || identity.userId === undefined) {
+  const now = cliState();
+  if (sameCliState(now, identity.state)) return;
+  if (now === undefined || now.binary !== identity.state.binary || identity.userId === undefined) {
     throw new Error(LOGIN_CHANGED);
   }
   if ((await currentUserId()) !== identity.userId) throw new Error(LOGIN_CHANGED);
   log.debug("Credentials refreshed during export; same user, continuing");
-  identity.fingerprint = now;
+  identity.state = now;
 }
 
 async function fetchPage(
-  spec: CsvTypedSpec,
+  spec: CsvSpec,
   query: string,
   page: number,
   handlers: CsvExportHandlers,
@@ -121,7 +116,7 @@ function splitHeader(csv: string): { header: string; body: string } {
 // Returns the rows fetched and the server's total.
 export async function exportTypedSearchCsv(
   query: string,
-  spec: CsvTypedSpec,
+  spec: CsvSpec,
   handlers: CsvExportHandlers,
 ): Promise<{ rows: number; total: number; chunks: number }> {
   let total = 0;
@@ -151,7 +146,7 @@ export async function exportTypedSearchCsv(
   try {
     identity = await startIdentity();
   } catch (error) {
-    throw new CsvExportError(error instanceof Error ? error.message : String(error), 0);
+    throw new CsvExportError(getErrorMessage(error), 0);
   }
 
   for (let page = 0; ; page++) {
@@ -159,7 +154,7 @@ export async function exportTypedSearchCsv(
     try {
       data = await fetchPage(spec, query, page, handlers, identity);
     } catch (error) {
-      throw new CsvExportError(error instanceof Error ? error.message : String(error), chunks);
+      throw new CsvExportError(getErrorMessage(error), chunks);
     }
     // Track the latest total: matches can change while we page.
     total = data.total;
@@ -184,4 +179,23 @@ export async function exportTypedSearchCsv(
   }
   await flush();
   return { rows: fetched, total, chunks };
+}
+
+// A filename that never collides with an earlier export: the run's local
+// timestamp keeps a re-export from overwriting, or mixing with, an older set.
+// `part` is set when the export spans more than one file.
+export function csvFileName(query: string, fileSlug: string, runStamp: string, part?: number): string {
+  const slug =
+    query
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "search";
+  return `yc-${slug}-${fileSlug}-${runStamp}${part ? `-part-${part}` : ""}.csv`;
+}
+
+// "2026-12-08-143205", local time.
+export function runStamp(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }

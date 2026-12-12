@@ -1,20 +1,18 @@
-import { Color, Icon, type List } from "@raycast/api";
+import { Icon, type List } from "@raycast/api";
 import { bookfaceRecordId, markdownLinks, parseCsvRecords, type MarkdownLink } from "./csv";
+import { avatarIcon, companyUrl, logoIcon, relativeDate, specified, userUrl } from "./format";
 import {
-  avatarIcon,
-  companyUrl,
-  logoIcon,
+  batchMeta,
+  batchTag,
+  label,
+  linkMeta,
   partnerMeta,
   recordDeeplink,
   recordMarkdownLink,
-  relativeDate,
-  specified,
   statusMeta,
-  userUrl,
-  type Meta,
   type RecordModel,
   type RecordRef,
-} from "./records";
+} from "./model";
 import { SEARCH_TYPE_ICONS, type SearchFilter } from "./types";
 import { runYc, truncate, type YcResult } from "./yc";
 
@@ -24,7 +22,7 @@ import { runYc, truncate, type YcResult } from "./yc";
 // yc 0.0.32. The typed results come back as CSV (`csv_results`), except
 // search.staff, which returns JSON objects.
 
-type CsvSpec = {
+export type CsvSpec = {
   format: "csv";
   tool: string;
   filters?: Record<string, string[]>;
@@ -43,23 +41,22 @@ const YC_STATUSES = ["Active", "Inactive", "Acquired", "Public"];
 // "Gustaf" or "Gustaf, Jared"; cleanCell already turned "Unspecified" into "".
 const splitPartners = (cell: string | undefined): string[] => specified(cell?.split(", "));
 
-const firstLink = (cell: string): MarkdownLink | undefined => markdownLinks(cell)[0];
+const firstLink = (cell: string | undefined): MarkdownLink | undefined => (cell ? markdownLinks(cell)[0] : undefined);
 
-function label(title: string, text: string | undefined): Meta[] {
-  return text ? [{ type: "label", title, text }] : [];
+// A markdown link to a Bookface person or company, as a RecordRef. Only a
+// /user/<id> or /company/<id> URL on Bookface counts.
+function refFromLink(link: MarkdownLink | undefined, kind: RecordRef["kind"], name?: string): RecordRef | undefined {
+  const id = link ? bookfaceRecordId(link.url, kind) : undefined;
+  return link && id ? { kind, id, name: name ?? link.text, url: link.url } : undefined;
 }
 
-function userRefs(cell: string): RecordRef[] {
-  return markdownLinks(cell).flatMap((l) => {
-    const id = bookfaceRecordId(l.url, "user");
-    return id ? [{ kind: "user" as const, id, name: l.text, url: l.url }] : [];
-  });
-}
+const userRefs = (cell: string | undefined): RecordRef[] =>
+  (cell ? markdownLinks(cell) : []).flatMap((l) => refFromLink(l, "user") ?? []);
 
 // Experience cells: [{"link":"[Product Hunt](…/company/697)"}, {"link":"Weekend Fund"}]
-function experiences(cell: string): string[] {
+function experiences(cell: string | undefined): string[] {
   try {
-    const parsed = JSON.parse(cell) as Array<{ link?: string }>;
+    const parsed = JSON.parse(cell ?? "") as Array<{ link?: string }>;
     return Array.isArray(parsed) ? parsed.map((e) => e.link ?? "").filter(Boolean) : [];
   } catch {
     return [];
@@ -70,39 +67,39 @@ function companyModel(r: Record<string, string>): RecordModel {
   const id = Number(r.id);
   const url = firstLink(r.link)?.url ?? companyUrl(id);
   const industries = specified(r.industries?.split(", "));
+  const partners = splitPartners(r.partners);
   const lines = [`# ${r.name}`];
   if (r.one_liner) lines.push("", `*${r.one_liner}*`);
   if (r.long_description) lines.push("", r.long_description);
-  const founders = userRefs(r["active_founders.link"] ?? "");
+  const founders = userRefs(r["active_founders.link"]);
   if (founders.length) lines.push("", "## Founders", ...founders.map((f) => `- **${recordMarkdownLink(f)}**`));
   const website = r.website && /^https?:/.test(r.website) ? r.website : undefined;
   return {
-    key: `company-${id}`,
+    kind: "company",
+    id,
     title: r.name,
     url,
     icon: logoIcon(r.small_logo_thumb_url, SEARCH_TYPE_ICONS.yc_company),
     viewTitle: "View Company",
     markdown: lines.join("\n"),
     metadata: [
-      ...(r.batch ? [{ type: "tags", title: "Batch", tags: [{ text: r.batch, color: Color.Orange }] } as Meta] : []),
+      ...batchMeta(r.batch ? [r.batch] : []),
       ...statusMeta(r.status),
       ...label("Location", r.current_location),
       ...label("Industries", industries.join(", ")),
       // yc reports 0 for an unknown team size.
       ...label("Team Size", r.team_size === "0" ? "" : r.team_size),
-      ...partnerMeta(splitPartners(r.partners)),
-      ...(website
-        ? [{ type: "link", title: "Website", text: website.replace(/^https?:\/\//, ""), url: website } as Meta]
-        : []),
+      ...partnerMeta(partners),
+      ...(website ? linkMeta("Website", website.replace(/^https?:\/\//, ""), website) : []),
     ],
     related: founders,
-    partners: splitPartners(r.partners),
+    partners,
     copies: [
       { title: "Copy Company Name", content: r.name },
       ...(r.one_liner ? [{ title: "Copy One-Liner", content: r.one_liner }] : []),
     ],
     subtitle: r.one_liner || industries[0] || "",
-    accessories: r.batch ? [{ tag: { value: r.batch, color: Color.Orange } }] : [],
+    accessories: batchTag(r.batch),
     ref: { kind: "company", id, name: r.name, url },
   };
 }
@@ -112,86 +109,68 @@ function founderModel(r: Record<string, string>): RecordModel {
   const name = `${r.first_name} ${r.last_name}`.trim();
   const url = firstLink(r.link)?.url ?? userUrl(id);
   const batch = specified(r.batches?.split(", "))[0];
+  const partners = splitPartners(r.partners);
   const current = experiences(r.current_experiences);
-  const past = experiences(r.past_experiences).slice(0, 6);
-  // A YC company links to its record inside the extension; others stay text.
+  const past = experiences(r.past_experiences);
+  // A company with a Bookface link links to it; others stay text.
   const show = (e: string) => {
-    const link = markdownLinks(e)[0];
-    const cid = link ? bookfaceRecordId(link.url, "company") : undefined;
-    if (link && cid) return `- ${recordMarkdownLink({ kind: "company", id: cid, name: link.text, url: link.url })}`;
-    return `- ${link?.text ?? e}`;
+    const link = firstLink(e);
+    const company = refFromLink(link, "company");
+    return `- ${company ? recordMarkdownLink(company) : (link?.text ?? e)}`;
   };
   const lines = [`# ${name}`];
   if (current.length) lines.push("", "## Current", ...current.map(show));
-  if (past.length) lines.push("", "## Past", ...past.map(show));
-  const related: RecordRef[] = [];
-  for (const e of [...current, ...experiences(r.past_experiences)]) {
-    const link = markdownLinks(e)[0];
-    const cid = link ? bookfaceRecordId(link.url, "company") : undefined;
-    if (link && cid && !related.some((x) => x.id === cid)) {
-      related.push({ kind: "company", id: cid, name: link.text, url: link.url });
-    }
+  if (past.length) lines.push("", "## Past", ...past.slice(0, 6).map(show));
+  const related = new Map<number, RecordRef>();
+  for (const e of [...current, ...past]) {
+    const company = refFromLink(firstLink(e), "company");
+    if (company && !related.has(company.id)) related.set(company.id, company);
   }
   return {
-    key: `user-${id}`,
+    kind: "user",
+    id,
     title: name,
     url,
     icon: avatarIcon(r.avatar_thumb, SEARCH_TYPE_ICONS.user),
     viewTitle: "View Profile",
     markdown: lines.join("\n"),
-    metadata: [
-      ...(batch ? [{ type: "tags", title: "Batch", tags: [{ text: batch, color: Color.Orange }] } as Meta] : []),
-      ...label("Location", r.current_location),
-      ...partnerMeta(splitPartners(r.partners)),
-    ],
-    related,
-    partners: splitPartners(r.partners),
+    metadata: [...batchMeta(batch ? [batch] : []), ...label("Location", r.current_location), ...partnerMeta(partners)],
+    related: [...related.values()],
+    partners,
     copies: [{ title: "Copy Name", content: name }],
     subtitle: r.company,
-    accessories: batch ? [{ tag: { value: batch, color: Color.Orange } }] : [],
+    accessories: batchTag(batch),
     ref: { kind: "user", id, name, url },
   };
 }
 
 function postModel(r: Record<string, string>): RecordModel {
+  const isComment = r.item_type === "Comment";
   const link = firstLink(r.link);
   const title = link?.text ?? `Post ${r.id}`;
-  const author = firstLink(r["user.link"] ?? "");
-  const company = firstLink(r["user.company.link"] ?? "");
+  const author = firstLink(r["user.link"]);
+  const authorRef = refFromLink(author, "user");
+  const companyRef = refFromLink(firstLink(r["user.company.link"]), "company");
   const posted = r.posted_at ? relativeDate(r.posted_at) : "";
-  const related: RecordRef[] = [];
-  const authorId = author ? bookfaceRecordId(author.url, "user") : undefined;
-  if (author && authorId) related.push({ kind: "user", id: authorId, name: author.text, url: author.url });
-  const companyId = company ? bookfaceRecordId(company.url, "company") : undefined;
-  if (company && companyId) related.push({ kind: "company", id: companyId, name: company.text, url: company.url });
+  const views = r.views_count ? Number(r.views_count).toLocaleString() : "";
   const accessories: List.Item.Accessory[] = [];
-  if (r.views_count) accessories.push({ text: `${Number(r.views_count).toLocaleString()} views` });
+  if (views) accessories.push({ text: `${views} views` });
   if (posted) accessories.push({ text: posted });
   return {
-    key: `${r.item_type === "Comment" ? "comment" : "post"}-${r.id}`,
+    kind: isComment ? "comment" : "post",
+    id: Number(r.id),
     title,
     url: link?.url ?? `https://bookface.ycombinator.com/posts/${r.id}`,
     icon: avatarIcon(r["user.avatar_thumb"], SEARCH_TYPE_ICONS.post),
-    viewTitle: r.item_type === "Comment" ? "View Comment" : "View Post",
+    viewTitle: isComment ? "View Comment" : "View Post",
     markdown: [`# ${title}`, "", r.body ?? ""].join("\n"),
     metadata: [
-      ...(author
-        ? [
-            {
-              type: "link",
-              title: "Author",
-              text: author.text,
-              url: authorId
-                ? recordDeeplink({ kind: "user", id: authorId, name: author.text, url: author.url })
-                : author.url,
-            } as Meta,
-          ]
-        : []),
+      ...(author ? linkMeta("Author", author.text, authorRef ? recordDeeplink(authorRef) : author.url) : []),
       ...label("Posted", posted),
-      ...label("Views", r.views_count ? Number(r.views_count).toLocaleString() : ""),
+      ...label("Views", views),
       ...label("Comments", r.comment_count),
     ],
-    related,
+    related: [authorRef, companyRef].filter((ref): ref is RecordRef => ref !== undefined),
     copies: [
       { title: "Copy Post Title", content: title },
       ...(r.body ? [{ title: "Copy Post Body", content: r.body }] : []),
@@ -205,7 +184,8 @@ function dealModel(r: Record<string, string>): RecordModel {
   const link = firstLink(r.link);
   const title = link?.text ?? r.company_name;
   return {
-    key: `deal-${r.id}`,
+    kind: "deal",
+    id: Number(r.id),
     title,
     url: link?.url ?? `https://bookface.ycombinator.com/deals/${r.id}`,
     icon: SEARCH_TYPE_ICONS.deal,
@@ -221,16 +201,16 @@ function dealModel(r: Record<string, string>): RecordModel {
 
 function libraryModel(r: Record<string, string>): RecordModel {
   const title = r["displayed_attributes.title"];
-  const link = firstLink(r["displayed_attributes.link"] ?? "");
   const description = r["displayed_attributes.description"];
   const category = r["displayed_attributes.categories"]?.split(", ")[0];
   const lines = [`# ${title}`];
   if (description) lines.push("", `*${description}*`);
   if (r["displayed_attributes.excerpt"]) lines.push("", r["displayed_attributes.excerpt"]);
   return {
-    key: `startup_library-${r["displayed_attributes.id"]}`,
+    kind: "startup_library",
+    id: Number(r["displayed_attributes.id"]),
     title,
-    url: link?.url ?? "https://www.ycombinator.com/library",
+    url: firstLink(r["displayed_attributes.link"])?.url ?? "https://www.ycombinator.com/library",
     icon: SEARCH_TYPE_ICONS.startup_library,
     viewTitle: "View Article",
     markdown: lines.join("\n"),
@@ -256,17 +236,14 @@ export type StaffMember = {
 // row's own `id`: the session cache is keyed by user id, so a different id
 // space would open the wrong person. Measured on 0.0.32 the two agree
 // (Garry Tan: id 678, link /user/678), but only the link is the user id.
-function userRefFromLink(link: string | undefined, name: string): RecordRef | undefined {
-  const url = link ? firstLink(link)?.url : undefined;
-  const id = url ? bookfaceRecordId(url, "user") : undefined;
-  return url && id ? { kind: "user", id, name, url } : undefined;
-}
+const staffRef = (link: string | undefined, name: string) => refFromLink(firstLink(link), "user", name);
 
 function staffModel(s: StaffMember): RecordModel {
-  const ref = userRefFromLink(s.link, s.name);
+  const ref = staffRef(s.link, s.name);
   const teams = specified(s.teams);
   return {
-    key: `staff-${s.id}`,
+    kind: "staff",
+    id: s.id,
     title: s.name,
     url: ref?.url ?? "https://bookface.ycombinator.com/directory",
     icon: Icon.PersonCircle,
@@ -275,18 +252,14 @@ function staffModel(s: StaffMember): RecordModel {
     metadata: [
       ...label("Title", s.title),
       // The staff search exists for YC contact lookups; its email is the work address.
-      ...(s.email ? [{ type: "link", title: "Email", text: s.email, url: `mailto:${s.email}` } as Meta] : []),
-      ...(teams.length ? [{ type: "tags", title: "Teams", tags: teams.map((t) => ({ text: t })) } as Meta] : []),
+      ...(s.email ? linkMeta("Email", s.email, `mailto:${s.email}`) : []),
+      ...(teams.length ? [{ type: "tags" as const, title: "Teams", tags: teams.map((t) => ({ text: t })) }] : []),
     ],
-    related: (s.executive_assistants ?? []).flatMap((ea) => {
-      const r = userRefFromLink(ea.link, ea.name);
-      return r ? [r] : [];
-    }),
+    related: (s.executive_assistants ?? []).flatMap((ea) => staffRef(ea.link, ea.name) ?? []),
     copies: [{ title: "Copy Name", content: s.name }],
     subtitle: s.title ?? "",
     accessories: [],
     ref,
-    enrich: true,
   };
 }
 
@@ -344,9 +317,13 @@ type ToolEnvelope = {
   };
 };
 
-function runTool(spec: TypedSpec, input: Record<string, unknown>): Promise<YcResult<ToolEnvelope>> {
+function runTool(
+  spec: TypedSpec,
+  input: Record<string, unknown>,
+  options?: { retry?: boolean },
+): Promise<YcResult<ToolEnvelope>> {
   const body = { ...input, ...(spec.format === "csv" && spec.filters ? { filters: spec.filters } : {}) };
-  return runYc<ToolEnvelope>(["tools", "run", spec.tool, "--input", JSON.stringify(body), "--json"]);
+  return runYc<ToolEnvelope>(["tools", "run", spec.tool, "--input", JSON.stringify(body), "--json"], options);
 }
 
 export type TypedPage = { models: RecordModel[]; count: number; total: number };
@@ -374,9 +351,10 @@ export const CSV_PAGE_SIZE = 200;
 
 export type CsvPage = { csv: string; count: number; total: number };
 
-// One page of raw CSV for export, with yc's default columns.
+// One page of raw CSV for export, with yc's default columns. The export waits
+// out a 429 itself, so runYc's own short retry is off.
 export async function runTypedCsvPage(spec: CsvSpec, query: string, page: number): Promise<YcResult<CsvPage>> {
-  const result = await runTool(spec, { query, limit: CSV_PAGE_SIZE, page });
+  const result = await runTool(spec, { query, limit: CSV_PAGE_SIZE, page }, { retry: false });
   if (!result.ok) return result;
   const count = result.data.result?.count ?? 0;
   const csv = result.data.result?.csv_results ?? "";

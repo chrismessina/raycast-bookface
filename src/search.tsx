@@ -1,20 +1,17 @@
 import { countOf } from "@chrismessina/raycast-kit";
 import { logger } from "@chrismessina/raycast-logger";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Action, ActionPanel, Icon, List, type LaunchProps } from "@raycast/api";
 import { useCachedState, usePromise } from "@raycast/utils";
 import { useRecentSearches } from "./hooks/use-recent-searches";
 import { useYcVersionGate } from "./hooks/use-yc-version-gate";
+import { SearchContext } from "./lib/csv-actions";
 import { ErrorEmpty, MissingCliEmpty, NotAuthedEmpty, UpdateRequiredEmpty } from "./lib/empty-states";
-import { filterLabel, RecordListItem, SearchContext } from "./lib/items";
-import {
-  modelFromItem,
-  parseLaunchContext,
-  RecordScreen,
-  rememberRecords,
-  type RecordModel,
-  type SearchLaunchContext,
-} from "./lib/records";
+import { RecordListItem } from "./lib/items";
+import { modelKey, parseLaunchContext, type RecordModel, type SearchLaunchContext } from "./lib/model";
+import { rememberRecords } from "./lib/record-cache";
+import { modelFromItem } from "./lib/rich-models";
+import { ALL_FILTER, exclusionLabel, filterLabel, parseFilterArgument, type FilterValue } from "./lib/search-filters";
 import { runTypedSearch, TYPED_SEARCH } from "./lib/typed-search";
 import {
   SEARCH_TYPE_ICONS,
@@ -25,33 +22,34 @@ import {
   type SearchItemType,
   type SearchResponse,
 } from "./lib/types";
-import { resolveYcPath, runYc, type VersionGate, type YcResult } from "./lib/yc";
-import { PartnerScreen } from "./views/partner";
+import { resolveYcPath, runYc, type VersionGate, type YcFailure, type YcResult } from "./lib/yc";
+import { PartnerScreen, RecordScreen } from "./views/record";
 import { UpdateYcCli } from "./views/updater";
 
 const log = logger.child("[search]");
 
-const ALL_FILTER = "all" as const;
-type FilterValue = SearchFilter | typeof ALL_FILTER;
 const RECENT_SEARCHES_KEY = "search-recents";
 // Rows per typed-search page; Raycast loads the next page on scroll.
 const TYPED_PAGE_SIZE = 50;
 
-// A failed typed-search page, carrying runYc's classification so the view can
-// branch on `kind` the same way it does for the untyped search.
-class YcFailure extends Error {
-  readonly result: Exclude<YcResult<unknown>, { ok: true }>;
-  readonly gen: string;
-  constructor(result: Exclude<YcResult<unknown>, { ok: true }>, gen: string) {
-    super(result.message);
-    this.name = "YcFailure";
-    this.result = result;
-    this.gen = gen;
+// The request a typed row or failure belongs to. usePromise keeps the previous
+// data while a new request runs, so without this a slow response would leave
+// one type's rows (or error) on screen, and actionable, under the next type's
+// heading.
+const generation = (filter: SearchFilter, query: string) => `${filter}\u0000${query}`;
+
+// A failed typed-search page, carrying runYc's classification.
+class TypedPageError extends Error {
+  constructor(
+    readonly failure: YcFailure,
+    readonly gen: string,
+  ) {
+    super(failure.message);
+    this.name = "TypedPageError";
   }
 }
 
-// A typed-search row, tagged with the request that produced it.
-type TypedRow = RecordModel & { gen: string; query: string; total: number };
+type TypedRow = RecordModel & { gen: string; total: number };
 
 // A metadata link (Author, Partner) reopens Search YC with the record to show
 // in its launch context; anything else is an ordinary search.
@@ -68,30 +66,27 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
   const initialQuery = props.arguments?.query?.trim() ?? "";
   const [query, setQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
-  // The optional Type argument picks the starting filter.
   const [filter, setFilter] = useState<FilterValue>(parseFilterArgument(props.arguments?.type));
   const [showDetail, setShowDetail] = useCachedState<boolean>("show-detail-search", false);
   const toggleDetail = () => setShowDetail((v) => !v);
   const ycPath = resolveYcPath();
 
-  // 500ms debounce: long enough that typing a multi-word query fires one search
-  // at the end rather than one per keystroke, which both cuts latency churn and
-  // keeps us under the YC server's rate limit on rapid successive calls.
+  // 500ms: typing a multi-word query fires one search at the end rather than
+  // one per keystroke, which keeps us under the YC server's rate limit.
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query.trim()), 500);
     return () => clearTimeout(t);
   }, [query]);
 
-  const {
-    recentSearches,
-    addRecentSearch,
-    removeRecentSearch,
-    clearRecentSearches,
-    // collapsePrefixes: true — search-as-you-type, so fold "S"/"Stri"/"Stripe".
-  } = useRecentSearches(RECENT_SEARCHES_KEY, 25, true);
+  // collapsePrefixes: search-as-you-type, so fold "S"/"Stri"/"Stripe".
+  const { recentSearches, addRecentSearch, removeRecentSearch, clearRecentSearches } = useRecentSearches(
+    RECENT_SEARCHES_KEY,
+    25,
+    true,
+  );
 
   // Probe the CLI version on mount so a too-old binary bounces to the update
-  // screen immediately — before recent searches or any query.
+  // screen before recent searches or any query.
   const versionGate = useYcVersionGate();
 
   const trimmed = query.trim();
@@ -99,15 +94,10 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
   // (and "All") narrows the untyped search, which returns at most 10 items.
   const typedFilter: SearchFilter | undefined = filter !== ALL_FILTER && TYPED_SEARCH[filter] ? filter : undefined;
   const ready = debouncedQuery.length > 0 && ycPath !== null && versionGate.checked && !versionGate.updateRequired;
+  const typedGen = typedFilter ? generation(typedFilter, debouncedQuery) : undefined;
 
-  // Every result and failure carries the query and type it was fetched for.
-  // usePromise keeps the previous data while a new request runs, so without
-  // this a slow response would leave one type's rows (or error) on screen,
-  // and actionable, under the next type's heading.
-  const typedGen = typedFilter ? `${typedFilter}\u0000${debouncedQuery}` : undefined;
-
-  // Untyped search. usePromise, NOT useCachedPromise: caching persists each
-  // query's result, so private Bookface results could resurface after logout.
+  // usePromise, NOT useCachedPromise: caching persists each query's result, so
+  // private Bookface results could resurface after logout.
   const rich = usePromise(
     async (q: string): Promise<{ query: string; result: YcResult<SearchResponse> }> => ({
       query: q,
@@ -128,20 +118,18 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
     },
   );
 
-  // Typed search, paginated. Each row carries its generation and the server's
-  // total, so the count can't outlive its query.
   const typed = usePromise(
     (q: string, f: SearchFilter | undefined) =>
       async ({ page }: { page: number }) => {
         const spec = f ? TYPED_SEARCH[f] : undefined;
-        if (!spec) return { data: [] as TypedRow[], hasMore: false };
-        const gen = `${f}\u0000${q}`;
+        if (!f || !spec) return { data: [] as TypedRow[], hasMore: false };
+        const gen = generation(f, q);
         const result = await runTypedSearch(spec, q, page, TYPED_PAGE_SIZE);
-        if (!result.ok) throw new YcFailure(result, gen);
-        log.debug("typed search page", { filter: f, page, rows: result.data.count, total: result.data.total });
-        const hasMore = result.data.count === TYPED_PAGE_SIZE && (page + 1) * TYPED_PAGE_SIZE < result.data.total;
-        const total = result.data.total;
-        return { data: result.data.models.map((m): TypedRow => ({ ...m, gen, query: q, total })), hasMore };
+        if (!result.ok) throw new TypedPageError(result, gen);
+        const { models, count, total } = result.data;
+        log.debug("typed search page", { filter: f, page, rows: count, total });
+        const hasMore = count === TYPED_PAGE_SIZE && (page + 1) * TYPED_PAGE_SIZE < total;
+        return { data: models.map((m): TypedRow => ({ ...m, gen, total })), hasMore };
       },
     [debouncedQuery, typedFilter],
     {
@@ -160,36 +148,17 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
   const richCurrent = !typedFilter && rich.data && rich.data.query === debouncedQuery ? rich.data.result : undefined;
   const richItems = richCurrent?.ok ? richCurrent.data.items : undefined;
   const sections = useMemo(() => groupByType(richItems ?? [], filter), [richItems, filter]);
-  const typedModels = useMemo(() => {
-    const seen = new Set<string>();
-    return (typed.data ?? []).filter((m) => m.gen === typedGen && !seen.has(m.key) && !!seen.add(m.key));
-  }, [typed.data, typedGen]);
-  const typedTotal = typedModels[0]?.total;
+  const typedModels = useMemo(() => currentRows(typed.data, typedGen), [typed.data, typedGen]);
 
-  // Both paths classify failures into a kind; branch on it. The mount probe is
-  // a second source of the update-required signal (it fires before any query).
-  const typedError = typed.error;
-  const failed: Exclude<YcResult<unknown>, { ok: true }> | undefined = typedFilter
-    ? typedError instanceof YcFailure
-      ? typedError.gen === typedGen
-        ? typedError.result
-        : undefined
-      : typedError && !typed.isLoading
-        ? { ok: false, kind: "error", message: typedError.message }
-        : undefined
-    : richCurrent && !richCurrent.ok
-      ? richCurrent
-      : undefined;
-  const execGate: VersionGate | undefined = failed?.kind === "update-required" ? failed.gate : undefined;
-  const isUpdateError = versionGate.updateRequired || execGate !== undefined;
-  const updateGate = versionGate.gate ?? execGate;
+  // Both paths classify failures into a kind. The mount probe is a second
+  // source of the update-required signal (it fires before any query).
+  const failed = typedFilter ? typedFailure(typed.error, typed.isLoading, typedGen) : richFailure(richCurrent);
+  const execGate = failed?.kind === "update-required" ? failed.gate : undefined;
   const retry = () => {
     versionGate.revalidate();
     if (typedFilter) typed.revalidate();
     else rich.revalidate();
   };
-  const isAuthError = !isUpdateError && failed?.kind === "not-authed";
-  const errorMessage = !isUpdateError && failed?.kind === "error" ? failed.message : null;
 
   const isDebouncing = trimmed !== debouncedQuery;
   const probePending = !versionGate.checked && versionGate.isLoading;
@@ -207,86 +176,135 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
         pagination={typedFilter ? typed.pagination : undefined}
         searchBarAccessory={<TypeDropdown value={filter} onChange={setFilter} />}
       >
-        {(() => {
-          if (!ycPath) return <MissingCliEmpty />;
-          if (isUpdateError) return <UpdateRequiredEmpty gate={updateGate} onRetry={retry} />;
-          if (isAuthError) return <NotAuthedEmpty onRetry={retry} />;
-          if (errorMessage) {
-            return (
-              <ErrorEmpty
-                message={errorMessage}
-                rateLimited={failed?.kind === "error" && failed.rateLimited}
-                onRetry={retry}
-              />
-            );
+        <SearchBody
+          missingCli={!ycPath}
+          updateRequired={versionGate.updateRequired || execGate !== undefined}
+          updateGate={versionGate.gate ?? execGate}
+          failed={failed}
+          retry={retry}
+          probePending={probePending}
+          trimmed={trimmed}
+          debouncedQuery={debouncedQuery}
+          isLoading={isLoading}
+          filter={filter}
+          typedFilter={typedFilter}
+          typedModels={typedModels}
+          sections={sections}
+          showDetail={showDetail}
+          toggleDetail={toggleDetail}
+          recents={
+            <RecentSearches
+              recentSearches={recentSearches}
+              setQuery={setQuery}
+              removeRecentSearch={removeRecentSearch}
+              clearRecentSearches={clearRecentSearches}
+            />
           }
-          // Probe still resolving: the List spinner covers it, so recent
-          // searches don't flash before a possible update-required screen.
-          if (probePending && trimmed.length === 0) return null;
-          if (trimmed.length === 0) {
-            return (
-              <RecentSearches
-                recentSearches={recentSearches}
-                setQuery={setQuery}
-                removeRecentSearch={removeRecentSearch}
-                clearRecentSearches={clearRecentSearches}
-              />
-            );
-          }
-          if (resultCount === 0) {
-            const scope = filter !== ALL_FILTER ? ` in ${filterLabel(filter)}` : "";
-            return isLoading ? (
-              <List.EmptyView
-                icon={Icon.MagnifyingGlass}
-                title="Searching Bookface…"
-                description={`"${trimmed}"${scope}`}
-              />
-            ) : (
-              <List.EmptyView
-                icon={Icon.MagnifyingGlass}
-                title="No Results"
-                description={`Nothing matched "${debouncedQuery}"${scope}.`}
-              />
-            );
-          }
-          // Bookface reads a leading "-" as NOT, so a query made only of
-          // exclusions matches nearly everything. Say so in the header.
-          const excluding = exclusionLabel(debouncedQuery);
-          const withExcluding = (count: string | undefined) =>
-            [excluding, count].filter(Boolean).join(" · ") || undefined;
-          const item = (m: RecordModel) => (
-            <RecordListItem key={m.key} model={m} isShowingDetail={showDetail} toggleDetail={toggleDetail} />
-          );
-          if (typedFilter) {
-            return (
-              <List.Section
-                title={filterLabel(typedFilter)}
-                subtitle={withExcluding(
-                  typedTotal !== undefined ? countOf(typedTotal, "match", { plural: "matches" }) : undefined,
-                )}
-              >
-                {typedModels.map(item)}
-              </List.Section>
-            );
-          }
-          return sections.map((s) => (
-            <List.Section
-              key={s.type}
-              title={SEARCH_TYPE_LABELS[s.type]}
-              subtitle={withExcluding(String(s.models.length))}
-            >
-              {s.models.map(item)}
-            </List.Section>
-          ));
-        })()}
+        />
       </List>
     </SearchContext.Provider>
   );
 }
 
+// Typed rows from the current request only, each record once (a page boundary
+// can repeat a row when matches shift while paging).
+function currentRows(rows: TypedRow[] | undefined, gen: string | undefined): TypedRow[] {
+  const seen = new Set<string>();
+  const current: TypedRow[] = [];
+  for (const row of rows ?? []) {
+    const key = modelKey(row);
+    if (row.gen !== gen || seen.has(key)) continue;
+    seen.add(key);
+    current.push(row);
+  }
+  return current;
+}
+
+function typedFailure(error: Error | undefined, isLoading: boolean, gen: string | undefined): YcFailure | undefined {
+  if (error instanceof TypedPageError) return error.gen === gen ? error.failure : undefined;
+  return error && !isLoading ? { ok: false, kind: "error", message: error.message } : undefined;
+}
+
+function richFailure(result: YcResult<SearchResponse> | undefined): YcFailure | undefined {
+  return result && !result.ok ? result : undefined;
+}
+
+type Section = { type: SearchItemType; models: RecordModel[] };
+
+type SearchBodyProps = {
+  missingCli: boolean;
+  updateRequired: boolean;
+  updateGate: VersionGate | undefined;
+  failed: YcFailure | undefined;
+  retry: () => void;
+  probePending: boolean;
+  trimmed: string;
+  debouncedQuery: string;
+  isLoading: boolean;
+  filter: FilterValue;
+  typedFilter: SearchFilter | undefined;
+  typedModels: TypedRow[];
+  sections: Section[];
+  showDetail: boolean;
+  toggleDetail: () => void;
+  recents: ReactElement;
+};
+
+function SearchBody(p: SearchBodyProps) {
+  if (p.missingCli) return <MissingCliEmpty />;
+  if (p.updateRequired) return <UpdateRequiredEmpty gate={p.updateGate} onRetry={p.retry} />;
+  if (p.failed?.kind === "not-authed") return <NotAuthedEmpty onRetry={p.retry} />;
+  if (p.failed?.kind === "error") {
+    return <ErrorEmpty message={p.failed.message} rateLimited={p.failed.rateLimited} onRetry={p.retry} />;
+  }
+  // Probe still resolving: the List spinner covers it, so recent searches
+  // don't flash before a possible update-required screen.
+  if (p.trimmed.length === 0) return p.probePending ? null : p.recents;
+
+  const count = p.typedFilter ? p.typedModels.length : p.sections.reduce((n, s) => n + s.models.length, 0);
+  if (count === 0) {
+    const scope = p.filter !== ALL_FILTER ? ` in ${filterLabel(p.filter)}` : "";
+    return p.isLoading ? (
+      <List.EmptyView icon={Icon.MagnifyingGlass} title="Searching Bookface…" description={`"${p.trimmed}"${scope}`} />
+    ) : (
+      <List.EmptyView
+        icon={Icon.MagnifyingGlass}
+        title="No Results"
+        description={`Nothing matched "${p.debouncedQuery}"${scope}.`}
+      />
+    );
+  }
+
+  const excluding = exclusionLabel(p.debouncedQuery);
+  const subtitle = (count: string | undefined) => [excluding, count].filter(Boolean).join(" · ") || undefined;
+  const item = (m: RecordModel) => (
+    <RecordListItem key={modelKey(m)} model={m} isShowingDetail={p.showDetail} toggleDetail={p.toggleDetail} />
+  );
+  if (p.typedFilter) {
+    const total = p.typedModels[0]?.total;
+    return (
+      <List.Section
+        title={filterLabel(p.typedFilter)}
+        subtitle={subtitle(total !== undefined ? countOf(total, "match", { plural: "matches" }) : undefined)}
+      >
+        {p.typedModels.map(item)}
+      </List.Section>
+    );
+  }
+  return (
+    <>
+      {p.sections.map((s) => (
+        <List.Section key={s.type} title={SEARCH_TYPE_LABELS[s.type]} subtitle={subtitle(String(s.models.length))}>
+          {s.models.map(item)}
+        </List.Section>
+      ))}
+    </>
+  );
+}
+
 // Untyped results grouped by type, in SEARCH_TYPE_ORDER. A specific filter
 // without a typed search keeps only its own group.
-function groupByType(items: SearchItem[], filter: FilterValue): { type: SearchItemType; models: RecordModel[] }[] {
+function groupByType(items: SearchItem[], filter: FilterValue): Section[] {
   return SEARCH_TYPE_ORDER.filter((t) => filter === ALL_FILTER || filter === t)
     .map((type) => ({ type, models: items.filter((i) => i.type === type).map(modelFromItem) }))
     .filter((s) => s.models.length > 0);
@@ -367,18 +385,4 @@ function TypeDropdown({ value, onChange }: { value: FilterValue; onChange: (v: F
       </List.Dropdown.Section>
     </List.Dropdown>
   );
-}
-
-const FILTER_VALUES: FilterValue[] = [ALL_FILTER, ...SEARCH_TYPE_ORDER, "staff"];
-
-function parseFilterArgument(value: string | undefined): FilterValue {
-  return FILTER_VALUES.find((f) => f === value) ?? ALL_FILTER;
-}
-
-// "Excluding “stripe”" when every word of the query is an exclusion ("-stripe"),
-// else undefined. A query mixing terms and exclusions reads as expected.
-function exclusionLabel(query: string): string | undefined {
-  const words = query.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0 || !words.every((w) => w.length > 1 && w.startsWith("-"))) return undefined;
-  return `Excluding ${words.map((w) => `“${w.slice(1)}”`).join(", ")}`;
 }

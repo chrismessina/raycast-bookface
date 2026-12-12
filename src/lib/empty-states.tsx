@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Detail, Icon, Keyboard, List } from "@raycast/api";
 import { UpdateYcCli } from "../views/updater";
-import { INSTALL_COMMAND, LOGIN_COMMAND, stripAnsi, UPDATE_COMMAND, type VersionGate } from "./yc";
+import { INSTALL_COMMAND, LOGIN_COMMAND, stripAnsi, UPDATE_COMMAND, type VersionGate, type YcFailure } from "./yc";
 
 // Shared title + lead so the List (EmptyView) and Detail variants of the
 // "update required" state read as the same screen across all three commands.
@@ -114,8 +114,7 @@ export function ErrorEmpty({
   rateLimited?: boolean;
   onRetry?: () => void;
 }) {
-  // Strip at the sink so no caller can leak raw CLI ANSI control bytes
-  // (the `Ø[K` artifact) into the surface.
+  // Stripped at the sink so no caller can show raw ANSI bytes ("Ø[K").
   const clean = stripAnsi(message);
   return (
     <List.EmptyView
@@ -189,8 +188,7 @@ export function ErrorDetail({
   onRetry?: () => void;
   rateLimited?: boolean;
 }) {
-  // Strip at the sink so no caller can leak raw CLI ANSI control bytes
-  // (the `Ø[K` artifact) into the surface.
+  // Stripped at the sink so no caller can show raw ANSI bytes ("Ø[K").
   const clean = stripAnsi(message);
   const markdown = rateLimited
     ? `# Rate Limited\n\nBookface limits how fast the YC CLI can make requests. ${clean}`
@@ -208,4 +206,18 @@ export function ErrorDetail({
       }
     />
   );
+}
+
+// The full-screen view for any failed CLI call, by kind.
+export function YcFailureDetail({ failure, onRetry }: { failure: YcFailure; onRetry: () => void }) {
+  switch (failure.kind) {
+    case "missing-cli":
+      return <MissingCliDetail onRetry={onRetry} />;
+    case "not-authed":
+      return <NotAuthedDetail onRetry={onRetry} />;
+    case "update-required":
+      return <UpdateYcCli gate={failure.gate} onRetry={onRetry} />;
+    default:
+      return <ErrorDetail message={failure.message} rateLimited={failure.rateLimited} onRetry={onRetry} />;
+  }
 }

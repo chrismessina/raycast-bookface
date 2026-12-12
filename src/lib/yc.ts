@@ -48,8 +48,7 @@ async function runYcToFile(binary: string, args: string[]): Promise<{ stdout: st
   }
 }
 
-// Version context parsed out of the CLI's version-gate message, when present.
-// Surfaced on the update-required screen so the user sees what changed.
+// Versions named in the CLI's version-gate message, shown on the update screen.
 export type VersionGate = { current?: string; minimum?: string };
 
 export type YcResult<T> =
@@ -58,7 +57,7 @@ export type YcResult<T> =
       ok: false;
       kind: "missing-cli" | "not-authed" | "error";
       message: string;
-      // Set on a 429. retryAfter is the wait the server asked for, in seconds.
+      // Set on a 429; retryAfter is the server's requested wait in seconds.
       rateLimited?: boolean;
       retryAfter?: number;
     }
@@ -68,6 +67,8 @@ export type YcResult<T> =
       message: string;
       gate: VersionGate;
     };
+
+export type YcFailure = Exclude<YcResult<never>, { ok: true }>;
 
 const BINARY_NAMES = ["yc", "ycp"];
 const HARDCODED_FALLBACKS = [join(homedir(), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"];
@@ -127,9 +128,7 @@ export function isUpdateRequiredMessage(message: string): boolean {
   return UPDATE_REQUIRED_SENTINELS.some((s) => haystack.includes(s));
 }
 
-// Pull current/minimum versions out of the gate message so the update screen
-// can show what changed. Tolerant of wording drift — matches on the labels,
-// not on exact phrasing or line order.
+// Matches on the labels, not exact phrasing or line order.
 export function parseVersionGate(message: string): VersionGate {
   const clean = stripAnsi(message);
   const current = clean.match(/current version:\s*([0-9][0-9.]*)/i)?.[1];
@@ -137,13 +136,9 @@ export function parseVersionGate(message: string): VersionGate {
   return { current, minimum };
 }
 
-// `yc` writes raw ANSI control sequences into its human-readable output (e.g.
-// the `\x1b[K` erase-to-end-of-line that rendered as "Ø[K" in the error view).
-// Strip them before any message reaches a Raycast surface. Covers:
-//   - CSI sequences: ESC [ … final-byte  (colors, cursor moves, line erases)
-//   - OSC sequences: ESC ] … BEL or ST   (titles, hyperlinks)
-//   - other two-byte ESC sequences, plus stray C0 control chars (keeps \t \n \r).
-// Built from \x escapes so no raw control bytes live in the source.
+// `yc` writes raw ANSI control sequences into its human-readable output (the
+// `\x1b[K` erase-to-end-of-line rendered as "Ø[K" in the error view). Built
+// from \x escapes so no raw control bytes live in the source.
 const ANSI_PATTERN = new RegExp(
   [
     "\\x1b\\[[0-?]*[ -/]*[@-~]", // CSI
@@ -236,8 +231,8 @@ function balancedSlice(s: string, start: number): string | null {
   return null;
 }
 
-// Cheap check: does this output look like a JSON data payload rather than a
-// plain-text message? Used to avoid sentinel-matching auth phrases against data.
+// Sentinel phrases ("401", "yc login") are only matched against output that
+// is not a JSON data payload.
 export function looksLikeJson(s: string): boolean {
   const t = s.trim();
   if (!(t.startsWith("{") || t.startsWith("["))) return false;
@@ -249,12 +244,8 @@ export function looksLikeJson(s: string): boolean {
   }
 }
 
-// Classify a known-plain-text CLI message (not a JSON data payload) into the
-// specific error it represents, or null when it's just a generic failure.
-// `sentinelText` is what we pattern-match; `message` is what the error carries
-// for display. The version gate is checked before auth because its text also
-// names a command and is the more specific signal. Single source of truth for
-// the classification ladder shared by parseYcJson and runYc.
+// The version gate is checked before auth: its text also names a command and
+// is the more specific signal.
 function classifyPlainText(sentinelText: string, message: string): UpdateRequiredError | NotAuthedError | null {
   if (isUpdateRequiredMessage(sentinelText)) {
     return new UpdateRequiredError(message);
@@ -365,9 +356,9 @@ function classifyStructuredError(e: StructuredError): YcResult<never> {
 // email-shaped text isn't always personal data (Mastodon handles).
 const PAYLOAD_LOG_CHARS = 4000;
 const EMAIL = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
-function summarizePayload(data: unknown): string {
+export function summarizePayload(data: unknown, strictRedaction: boolean): string {
   const raw = JSON.stringify(data) ?? "";
-  const json = getPreferenceValues<Preferences>().strictRedaction ? raw.replace(EMAIL, "$1***@$2") : raw;
+  const json = strictRedaction ? raw.replace(EMAIL, "$1***@$2") : raw;
   return json.length <= PAYLOAD_LOG_CHARS
     ? json
     : `${json.slice(0, PAYLOAD_LOG_CHARS)}… (${json.length.toLocaleString()} chars)`;
@@ -394,13 +385,18 @@ const inFlight = new Map<string, Promise<YcResult<unknown>>>();
 // A 429 asking for a short wait is waited out once, silently, before the
 // failure reaches a view. Longer waits surface as errors immediately.
 const MAX_AUTO_RETRY_SECONDS = 10;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const CREDENTIALS_PATH = join(homedir(), ".yc", "credentials.json");
 
+export type CliState = { credentials: string; binary: string };
+
+export const sameCliState = (a: CliState | undefined, b: CliState | undefined) =>
+  !!a && !!b && a.credentials === b.credentials && a.binary === b.binary;
+
 // The login and CLI a call runs under. undefined when the state can't be read:
 // that call neither shares nor retries.
-export function cliStateFingerprint(): string | undefined {
+export function cliState(): CliState | undefined {
   try {
     let credentials = "none";
     try {
@@ -409,19 +405,21 @@ export function cliStateFingerprint(): string | undefined {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
     }
-    const binary = resolveYcPath();
-    const binaryState = binary ? `${realpathSync(binary)}:${statSync(realpathSync(binary)).mtimeMs}` : "none";
-    return `${credentials}|${binaryState}`;
+    const path = resolveYcPath();
+    const real = path ? realpathSync(path) : undefined;
+    return { credentials, binary: real ? `${real}:${statSync(real).mtimeMs}` : "none" };
   } catch {
     return undefined;
   }
 }
 
-export function runYc<T>(args: string[]): Promise<YcResult<T>> {
-  const fingerprint = cliStateFingerprint();
-  if (fingerprint === undefined) return runYcOnce<T>(args);
+// `retry: false` leaves a 429 to the caller, for callers that run their own
+// longer wait (the CSV export).
+export function runYc<T>(args: string[], { retry = true }: { retry?: boolean } = {}): Promise<YcResult<T>> {
+  const state = cliState();
+  if (state === undefined) return runYcOnce<T>(args);
 
-  const key = JSON.stringify([fingerprint, args]);
+  const key = JSON.stringify([state.credentials, state.binary, retry, args]);
   const running = inFlight.get(key);
   if (running) {
     log.debug("runYc joined an identical call already running", { args });
@@ -429,14 +427,14 @@ export function runYc<T>(args: string[]): Promise<YcResult<T>> {
   }
   const call = (async (): Promise<YcResult<T>> => {
     const first = await runYcOnce<T>(args);
-    const wait = !first.ok && first.kind === "error" ? first.retryAfter : undefined;
+    const wait = retry && !first.ok && first.kind === "error" ? first.retryAfter : undefined;
     if (wait === undefined || wait > MAX_AUTO_RETRY_SECONDS) return first;
     log.info("Rate limited; retrying once", { args, seconds: wait });
     await sleep(wait * 1000);
     // Everyone sharing this call expects the state it started under. If the
     // login or CLI changed during the wait, return the 429 rather than a result
     // from another account; the next call runs fresh under the new state.
-    if (cliStateFingerprint() !== fingerprint) {
+    if (!sameCliState(cliState(), state)) {
       log.info("CLI state changed during the rate-limit wait; not retrying", { args });
       return first;
     }
@@ -462,9 +460,14 @@ async function runYcOnce<T>(args: string[]): Promise<YcResult<T>> {
   try {
     const { stdout } = await runYcToFile(binary, args);
     const data = parseYcJson<T>(stdout);
-    // The payload, capped so a 270 KB search doesn't flood the console (see
-    // summarizePayload); the logger redacts tokens.
-    log.debug("runYc result", { args, bytes: stdout.length, payload: summarizePayload(data) });
+    const prefs = getPreferenceValues<Preferences>();
+    if (prefs.verboseLogging) {
+      log.debug("runYc result", {
+        args,
+        bytes: stdout.length,
+        payload: summarizePayload(data, !!prefs.strictRedaction),
+      });
+    }
     return { ok: true, data };
   } catch (raw) {
     const err = raw as ExecError;
@@ -489,15 +492,11 @@ async function runYcOnce<T>(args: string[]): Promise<YcResult<T>> {
       return classifyStructuredError(structured);
     }
 
-    // A thrown classification from parseYcJson, or a non-zero exit whose
-    // stderr/stdout we classify the same way. Only sentinel-match output that
-    // is NOT a JSON data payload, so a result body that merely mentions "401"
-    // or "yc login" isn't misread.
+    // Only sentinel-match output that is not a JSON data payload, so a result
+    // body that merely mentions "401" or "yc login" isn't misread.
     const plainText = [stderr, stdout].filter((s) => s && !looksLikeJson(s)).join(" ");
     const message = truncate(stderr || stdout || stripAnsi(err.message ?? "") || "Unknown error", 500);
 
-    // Rate limit (429): give a clear, actionable message instead of the raw
-    // server line. Fired by rapid successive calls (e.g. fast typing).
     if (/\b429\b|rate limit/i.test(plainText)) {
       return { ok: false, kind: "error", message: RATE_LIMIT_MESSAGE, rateLimited: true };
     }

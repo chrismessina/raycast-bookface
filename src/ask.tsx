@@ -1,12 +1,12 @@
+import { getErrorMessage } from "@chrismessina/raycast-kit";
 import { useMemo } from "react";
 import { Action, ActionPanel, Detail, Form, Icon, Keyboard, useNavigation } from "@raycast/api";
 import { createDeeplink, DeeplinkType, FormValidation, useCachedPromise, useForm } from "@raycast/utils";
 import { useRecentSearches } from "./hooks/use-recent-searches";
-import { ErrorDetail, MissingCliDetail, NotAuthedDetail } from "./lib/empty-states";
+import { ErrorDetail, YcFailureDetail } from "./lib/empty-states";
 import { EXAMPLE_QUESTIONS } from "./lib/example-questions";
 import type { AgentResponse, AgentToolCall } from "./lib/types";
 import { runYc, truncate } from "./lib/yc";
-import { UpdateYcCli } from "./views/updater";
 
 const RECENT_QUESTIONS_KEY = "ask-recents";
 const RECENT_QUESTION_TITLE_MAX = 80;
@@ -114,15 +114,10 @@ function AnswerView({ question }: { question: string }) {
   );
 
   if (error) {
-    return <ErrorDetail message={error instanceof Error ? error.message : String(error)} onRetry={revalidate} />;
+    return <ErrorDetail message={getErrorMessage(error)} onRetry={revalidate} />;
   }
 
-  if (data && !data.ok) {
-    if (data.kind === "missing-cli") return <MissingCliDetail onRetry={revalidate} />;
-    if (data.kind === "not-authed") return <NotAuthedDetail onRetry={revalidate} />;
-    if (data.kind === "update-required") return <UpdateYcCli gate={data.gate} onRetry={revalidate} />;
-    return <ErrorDetail message={data.message} rateLimited={data.rateLimited} onRetry={revalidate} />;
-  }
+  if (data && !data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
 
   const response = data?.ok ? data.data.response : null;
   const toolCalls = data?.ok ? data.data.tool_calls : undefined;

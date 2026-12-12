@@ -4,66 +4,58 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Raycast extension that wraps the [`yc` CLI](https://bookface.ycombinator.com/cli) to expose Bookface (Y Combinator's internal network) inside Raycast. It does not talk to any HTTP API directly — every data fetch shells out to the `yc` binary with `--json` and parses stdout.
+A Raycast extension that wraps the [`yc` CLI](https://bookface.ycombinator.com/cli) to expose Bookface (Y Combinator's internal network) inside Raycast. It does not talk to any HTTP API directly — every data fetch shells out to the `yc` binary with `--json` and parses its output.
 
-Three commands, all `view` mode, all macOS-only:
+Four commands, all macOS-only (`logout` is `no-view`, the rest `view`):
 
-- `search` (Search YC) — `yc search <query> --json`, type-filtered list with detail sidebar
-- `ask` (Ask YC) — `yc agent <question> --json`, Form → Detail flow
+- `search` (Search YC) — `yc search` for all types, `yc tools run search.<type>` for one type; list with a sidebar, records open inside Raycast
+- `ask` (Ask YC Agent) — `yc agent <question> --json`, Form → Detail flow
 - `account` (YC Account) — `yc me --json`
+- `logout` (Log out of YC) — `yc logout`
 
 ## Commands
 
 ```bash
 npm run dev          # ray develop — hot-reload in Raycast
 npm run build        # ray build — production build
+npx tsc --noEmit     # type check (ray build and ray lint do not type check)
 npm run lint         # ray lint
 npm run fix-lint     # ray lint --fix
-npm run publish      # publish to Raycast Store (do not run unprompted)
+npm exec --yes --legacy-peer-deps --package=vitest@4 -- vitest run   # unit tests
+npm run publish      # submit to the Raycast Store (do not run unprompted)
 ```
 
-There is no test framework configured. `ray develop` reloads the extension live in Raycast; that is the dev loop.
+Tests live in `test/` with `vitest.config.mts`. Both are tracked in the mirror and listed in `.gitignore`, so they stay out of the Store payload; a new test file needs `git add -f`. `vitest` is not a devDependency and there is no `test` script, on purpose. `test/setup.ts` stands in for `@raycast/api`, `@raycast/utils` and the logger, which don't load outside Raycast. A pure module that imports the kit must use its subpaths (`@chrismessina/raycast-kit/errors`), never the root, which pulls in `@raycast/api`; that is why `tsconfig.json` uses `Node16` module resolution.
 
 ## Architecture
 
 ### CLI integration (`src/lib/yc.ts`)
 
-This is the only place that executes the `yc` binary. Two patterns:
+The only place that executes the `yc` binary. `runYc<T>(args, { retry })` returns a `YcResult<T>`: `{ ok: true, data }` or a `YcFailure` with `kind` `"missing-cli" | "not-authed" | "update-required" | "error"` (a 429 is `"error"` with `rateLimited` and `retryAfter`). Output goes through a temp file, not a pipe, because `yc` exits before a large stdout pipe drains. Identical concurrent calls under the same login and binary (`cliState()`) share one process. A 429 asking for 10 seconds or less is retried once unless `retry: false` (the CSV export runs its own longer wait).
 
-1. **`runYc<T>(args)`** — `execFile`-based, returns a `YcResult<T>` discriminated union: `{ ok: true, data }` or `{ ok: false, kind: "missing-cli" | "not-authed" | "error", message }`. Used by `ask` and `account`. Callers branch on `kind` to render the right empty state.
-2. **`useExec` from `@raycast/utils`** — used in `search` for live, debounced search-as-you-type. Takes the resolved binary path and parses stdout in `parseOutput`.
+`resolveYcPath()` checks the `ycPath` preference, then `PATH`, `~/.local/bin` and Homebrew paths, for `yc` or `ycp`.
 
-`resolveYcPath()` checks the user's `ycPath` preference, then falls back to `~/.local/bin/yc`, Homebrew paths, and `ycp` variants. Result is cached in module scope until `ENOENT` invalidates it. Always call this before invoking the CLI.
+Every failure kind must stay user-visible. Full-screen views render `YcFailureDetail` (`src/lib/empty-states.tsx`); the search list uses the `*Empty` variants.
 
-Three failure modes are user-visible and must be preserved when adding new CLI calls:
+### Records
 
-- **missing-cli** → show `INSTALL_COMMAND` with copy-to-clipboard action
-- **not-authed** → show `LOGIN_COMMAND` (detected via stderr/stdout sentinels in `NOT_AUTHED_SENTINELS`)
-- **error** → surface message, copy-to-clipboard action
+- `src/lib/model.ts` — `RecordModel` (one record: `kind`, `id`, markdown, metadata rows, related records, copy actions), `RecordRef`, the metadata helpers, and the deeplinks that reopen Search YC on a record (`recordDeeplink`, `partnerDeeplink`, `parseLaunchContext`).
+- `src/lib/rich-models.ts` — `modelFromItem`: untyped `yc search` items (at most 10, with prose).
+- `src/lib/typed-search.ts` — `TYPED_SEARCH`: one type through `yc tools run search.<type>`, paged, as CSV (staff as JSON), plus the export page fetch.
+- `src/lib/record-cache.ts` — the in-memory session cache. Rich, typed and staff versions of a record are kept apart and merged on read, keyed by person/company id or by content kind and id. Memory only, so nothing survives a logout.
+- `src/views/record.tsx` — `RecordDetail`, `RecordScreen` (opens a person or company by name search when not cached), `PartnerScreen`, `RelatedActions`, `RecordMetadata`.
+- `src/lib/items.tsx` — `RecordListItem`, one search row. `src/lib/csv-actions.tsx` and `src/lib/csv-export.ts` — the CSV export (1,000-row files).
 
-### Search rendering (`src/lib/items.tsx`)
-
-`renderItem({ item, isShowingDetail, toggleDetail })` switches on `SearchItem["type"]` (8 variants: `user`, `yc_company`, `non_yc_company`, `school`, `post`, `deal`, `employer`, `startup_library`). Each type has its own renderer that returns a `<List.Item>` with type-specific accessories, detail markdown, and ActionPanel.
-
-When adding a new search item type:
-
-1. Add the variant to `SearchItem` and the type-specific `*Attributes` interface in `src/lib/types.ts`.
-2. Add label to `SEARCH_TYPE_LABELS` and position in `SEARCH_TYPE_ORDER` (controls dropdown order and result sort).
-3. Add a `case` in `renderItem` and a `render*` function.
-4. Use `UniversalActions` for the standard Open/Toggle Sidebar/Copy URL/Copy as Markdown set so shortcuts stay consistent across types.
-
-Real `yc search` JSON fixtures live in `.github/docs/yc-search-*.json` — useful when adding renderers for unfamiliar item types or debugging shape mismatches.
+Raycast's markdown doesn't open `raycast://` links, so names in prose link to Bookface; in-extension navigation is the **View …** actions and metadata link rows.
 
 ### Recent searches hook (`src/hooks/use-recent-searches.ts`)
 
-Generic `LocalStorage`-backed history. Both `search` and `ask` consume it with different storage keys (`search-recents`, `ask-recents`) and different limits.
-
-`search` only persists a query after the search succeeds (guarded by `lastPersistedRef` to avoid double-writes when results re-render).
+Generic `LocalStorage`-backed history, used by `search` and `ask` with different keys and limits.
 
 ## Conventions
 
-- Detail markdown is built by `*Markdown(attrs)` helpers; the same string is reused for sidebar detail and `MarkdownPreview` push views (the preview strips the leading `# Title` since it's set as `navigationTitle`).
-- For error toasts use `showFailureToast(error, { title })` from `@raycast/utils` — it ships a "Copy Logs" action (private/dev builds) or "Report Error" action (published store builds) by default, so we don't roll our own.
+- For error toasts use `failToast` / `showError` from `@chrismessina/raycast-kit`.
 - Keep the `yc` CLI as the single source of truth for data. Do not add direct HTTP calls to Bookface.
-- 350ms debounce on search input; `keepPreviousData: true` so the list doesn't flash empty between queries.
-- `subagent_type`-style discriminated unions (`YcResult`, `SearchItem`) are the preferred pattern for fallible/variant data — branch on `kind`/`type`, never null-check.
+- Search input is debounced 500 ms, to stay under the server's rate limit.
+- Search uses `usePromise`, not `useCachedPromise`: a persisted cache could show private results after logout.
+- Discriminated unions (`YcResult`, `SearchItem`, `RecordKind`) are the preferred pattern: branch on `kind`/`type`.
