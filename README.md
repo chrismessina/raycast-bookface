@@ -21,7 +21,7 @@ You need a Bookface account to use the CLI and this extension.
 ## What can it do?
 
 - **Ask YC Agent** — ask the YC agent questions about the network, investors, fundraising, and more. Each answer shows what the agent searched to ground its response.
-- **Search YC** — search Bookface for people, YC and non-YC companies, posts, deals, schools, employers, Startup Library articles, and Knowledge Base entries. Filter by type, toggle a sidebar preview, or export a type's full result set as CSV.
+- **Search YC** — search Bookface for people, YC and non-YC companies, posts, deals, schools, employers, Startup Library articles, and Knowledge Base entries. Filter by type, open any result inside Raycast and move to related people and companies, show or hide a sidebar, or export a type's full result set as CSV.
 - **YC Account** — show the currently logged-in Bookface user.
 - **Log out of YC** — clear your stored YC CLI credentials (with a confirmation).
 
@@ -57,17 +57,18 @@ Run **Search YC**, **Ask YC Agent**, or **YC Account**. If the extension can't f
 
 ## Preferences
 
-| Preference          | Description                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **yc CLI Path**     | Optional absolute path to the `yc` binary. If empty, the extension searches `$PATH` for `yc` or `ycp`, then falls back to `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`. |
-| **Debug Logging**   | Logs each `yc` invocation, output size, and parse results to the Raycast console for diagnostics. Sensitive values are redacted. Off by default.                                     |
+| Preference           | Description                                                                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **yc CLI Path**      | Optional absolute path to the `yc` binary. If empty, the extension searches `$PATH` for `yc` or `ycp`, then falls back to `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`. |
+| **Debug Logging**    | Logs each `yc` invocation, output size, and parse results to the Raycast console for diagnostics. Sensitive values are redacted. Off by default.                                     |
+| **Strict Redaction** | Also hides URL query strings and fragments in the debug log. Turn it on before reproducing an issue, then share only the new log lines.                                              |
 
 Set it from Raycast → Extensions → Bookface if you've installed the binary somewhere unusual.
 
 ## Tips
 
-- ⌘⇧⏎ toggles a sidebar with type-specific details for the selected result.
-- ⌘D pushes a full-screen view of post bodies, company descriptions, and Startup Library articles.
+- Enter opens the selected result inside Raycast. From there, **View …** actions open related founders, companies, and authors.
+- ⌘⇧D shows or hides a sidebar with type-specific details for the selected result. ⌘⇧Y hides the details rows so a post or article gets the whole sidebar.
 - ⌘⇧. copies the Bookface URL; ⌘⇧M copies it as a Markdown link.
 - With a type filter selected in Search, ⌘⇧E exports that type's full result set as CSV (⌘⇧C copies it) — useful for pulling every matching company, founder, or deal, not just the first page.
 - The "Search YC" command remembers your recent searches; "Ask YC Agent" remembers your recent questions.
