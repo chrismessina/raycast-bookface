@@ -7,6 +7,7 @@ import { Action, ActionPanel, Clipboard, Icon, Keyboard, List, showInFinder, sho
 import { UpdateYcCli } from "../views/updater";
 import { exportTypedSearchCsv, ROWS_PER_FILE } from "./csv-export";
 import {
+  cachedRecord,
   CachedRecordDetail,
   CopyActions,
   ListMetadata,
@@ -174,6 +175,9 @@ type RecordListItemProps = {
 // row already has, with no CLI call. "Open on Bookface" is the fallback, then
 // the related records (fetched only if not already downloaded).
 export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordListItemProps) {
+  // The sidebar and actions show everything held for this record, not only
+  // what this row's search returned. The row's own title and accessories stay.
+  const display = (model.ref && cachedRecord(model.ref)) || model;
   const target =
     model.enrich && model.ref ? (
       <RecordScreen recordRef={model.ref} fallback={model} />
@@ -189,8 +193,8 @@ export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordL
       detail={
         isShowingDetail ? (
           <List.Item.Detail
-            markdown={model.markdown}
-            metadata={<ListMetadata metadata={model.metadata} url={model.url} />}
+            markdown={display.markdown}
+            metadata={<ListMetadata metadata={display.metadata} url={display.url} />}
           />
         ) : undefined
       }
@@ -206,9 +210,9 @@ export function RecordListItem({ model, isShowingDetail, toggleDetail }: RecordL
               onAction={toggleDetail}
             />
           </ActionPanel.Section>
-          <RelatedActions related={model.related} partners={model.partners} />
+          <RelatedActions related={display.related} partners={display.partners} />
           <ActionPanel.Section>
-            <CopyActions model={model} />
+            <CopyActions model={display} />
             {/* Renders only when the dropdown is on a type with a CSV export. */}
             <ExportCsvActions />
             <Action.Push

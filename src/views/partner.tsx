@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Detail, Icon, List } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { ErrorDetail, MissingCliDetail, NotAuthedDetail } from "../lib/empty-states";
-import { RecordDetail, RecordScreen, rememberRecords } from "../lib/records";
+import { escapeMarkdown, RecordDetail, RecordScreen, rememberRecords } from "../lib/records";
 import { runTypedSearch, TYPED_SEARCH } from "../lib/typed-search";
 import { UpdateYcCli } from "./updater";
 
@@ -23,7 +23,7 @@ export function PartnerScreen({ name }: { name: string }) {
     },
   );
 
-  if (!data) return <Detail isLoading={isLoading} navigationTitle={name} markdown={`# ${name}`} />;
+  if (!data) return <Detail isLoading={isLoading} navigationTitle={name} markdown={`# ${escapeMarkdown(name)}`} />;
   if (!data.ok) {
     if (data.kind === "missing-cli") return <MissingCliDetail onRetry={revalidate} />;
     if (data.kind === "not-authed") return <NotAuthedDetail onRetry={revalidate} />;
@@ -39,7 +39,7 @@ export function PartnerScreen({ name }: { name: string }) {
     return (
       <Detail
         navigationTitle={name}
-        markdown={`# ${name}\n\nThe YC staff search found no partner named "${name}".`}
+        markdown={`# ${escapeMarkdown(name)}\n\nThe YC staff search found no partner named "${escapeMarkdown(name)}".`}
         actions={
           <ActionPanel>
             <Action.OpenInBrowser title="Open YC Partners" url="https://www.ycombinator.com/people" />

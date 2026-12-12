@@ -73,8 +73,19 @@ export function markdownLinks(s: string): MarkdownLink[] {
   return [...s.matchAll(MD_LINK)].map((m) => ({ text: m[1].replace(/\\(.)/g, "$1"), url: m[2] }));
 }
 
-// The numeric id at the end of a Bookface URL: …/user/9191 → 9191.
-export function idFromUrl(url: string): number | undefined {
-  const m = url.match(/\/(\d+)(?:[/?#]|$)/);
-  return m ? Number(m[1]) : undefined;
+// The record id in a Bookface person or company URL, and only there:
+// https://bookface.ycombinator.com/user/9191 → 9191 for "user". Any other
+// host, path or kind is not a record link and gets undefined.
+const RECORD_PATH = { user: /^\/user\/(\d+)\/?$/, company: /^\/company\/(\d+)\/?$/ };
+export function bookfaceRecordId(url: string, kind: "user" | "company"): number | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname !== "bookface.ycombinator.com") return undefined;
+  const m = parsed.pathname.match(RECORD_PATH[kind]);
+  const id = m ? Number(m[1]) : undefined;
+  return id && Number.isSafeInteger(id) ? id : undefined;
 }

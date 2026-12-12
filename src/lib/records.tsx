@@ -20,6 +20,12 @@ export function logoIcon(url: string | null | undefined, fallback: Image.ImageLi
   return { source: url };
 }
 
+// Plain text inside markdown: every character markdown could read as syntax
+// is backslash-escaped, the backslash itself first.
+export function escapeMarkdown(text: string): string {
+  return text.replace(/[\\`*_{}[\]()<>#+!|~-]/g, "\\$&");
+}
+
 export function markdownLink(title: string, url: string): string {
   // Backslashes first, or an existing "\" would cancel the escape added to a bracket.
   const safeTitle = title.replace(/\\/g, "\\\\").replace(/\]/g, "\\]").replace(/\[/g, "\\[");
@@ -74,6 +80,29 @@ export function recordDeeplink(ref: RecordRef): string {
 }
 export function partnerDeeplink(name: string): string {
   return createDeeplink({ command: "search", context: { partner: name } satisfies SearchLaunchContext });
+}
+
+const MAX_NAME_LENGTH = 200;
+const cleanName = (value: unknown) =>
+  typeof value === "string" && value.trim() && value.length <= MAX_NAME_LENGTH ? value.trim() : undefined;
+
+// A deeplink can come from anywhere, not only our own metadata links, so its
+// context is checked before use: a known kind, a positive integer id, a short
+// name. The URL is rebuilt from the id, never taken from the link.
+export function parseLaunchContext(value: unknown): SearchLaunchContext | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { recordRef, partner } = value as Record<string, unknown>;
+  if (recordRef && typeof recordRef === "object") {
+    const { kind, id, name } = recordRef as Record<string, unknown>;
+    const cleaned = cleanName(name);
+    if ((kind === "user" || kind === "company") && Number.isSafeInteger(id) && (id as number) > 0 && cleaned) {
+      const url = kind === "user" ? userUrl(id as number) : companyUrl(id as number);
+      return { recordRef: { kind, id: id as number, name: cleaned, url } };
+    }
+    return undefined;
+  }
+  const partnerName = cleanName(partner);
+  return partnerName ? { partner: partnerName } : undefined;
 }
 
 // A markdown link to a record on Bookface. Raycast's markdown doesn't open
@@ -536,44 +565,57 @@ export function RecordDetail({ model, isLoading }: { model: RecordModel; isLoadi
 // returned, renders from here with no CLI call. In memory only, so nothing
 // outlives the command (and nothing private survives a logout).
 //
-// Each source is kept separately and merged on read. An untyped ("rich")
-// result carries the prose, founders and roles; a typed result carries facts
-// the rich shape lacks (Status, Team Size, Website, partners). Neither
-// replaces the other, so whichever arrived first, nothing is lost.
-type CachedSources = { rich?: RecordModel; typed?: RecordModel };
+// Each source is kept separately and merged on read, so whichever arrived
+// first, nothing is lost:
+// - rich: an untyped search result (prose, founders, roles);
+// - typed: a typed search row (Status, Team Size, Website, partners);
+// - staff: a YC staff row (Title, Email, Teams, assistant). It is not a
+//   profile, so an entry holding only staff facts still counts as not yet
+//   downloaded, and RecordScreen fetches the profile.
+type CacheSource = "rich" | "typed" | "staff";
+type CachedSources = Partial<Record<CacheSource, RecordModel>>;
 const recordCache = new Map<string, CachedSources>();
 const cacheKey = (ref: Pick<RecordRef, "kind" | "id">) => `${ref.kind}-${ref.id}`;
 
 export function rememberRecords(models: RecordModel[], source: "rich" | "typed"): void {
   for (const m of models) {
-    // A thin row (enrich) is not a profile: caching it would stop RecordScreen
-    // from ever fetching the real one.
-    if (!m.ref || m.enrich) continue;
+    if (!m.ref) continue;
     const key = cacheKey(m.ref);
-    recordCache.set(key, { ...recordCache.get(key), [source]: m });
+    recordCache.set(key, { ...recordCache.get(key), [m.enrich ? "staff" : source]: m });
   }
 }
 
 const refKey = (r: RecordRef) => cacheKey(r);
 
-// The rich model, plus every typed fact it doesn't already show.
-function mergeSources({ rich, typed }: CachedSources): RecordModel | undefined {
-  if (!rich || !typed) return rich ?? typed;
-  const titles = new Set(rich.metadata.map((m) => m.title));
-  const relatedKeys = new Set(rich.related.map(refKey));
-  const copyTitles = new Set(rich.copies.map((c) => c.title));
+// `base`, plus every fact from `extra` it doesn't already show.
+function mergeModels(base: RecordModel, extra: RecordModel): RecordModel {
+  const titles = new Set(base.metadata.map((m) => m.title));
+  const relatedKeys = new Set(base.related.map(refKey));
+  const copyTitles = new Set(base.copies.map((c) => c.title));
   return {
-    ...rich,
-    metadata: [...rich.metadata, ...typed.metadata.filter((m) => !titles.has(m.title))],
-    related: [...rich.related, ...typed.related.filter((r) => !relatedKeys.has(refKey(r)))],
-    partners: rich.partners?.length ? rich.partners : typed.partners,
-    copies: [...rich.copies, ...typed.copies.filter((c) => !copyTitles.has(c.title))],
+    ...base,
+    metadata: [...base.metadata, ...extra.metadata.filter((m) => !titles.has(m.title))],
+    related: [...base.related, ...extra.related.filter((r) => !relatedKeys.has(refKey(r)))],
+    partners: base.partners?.length ? base.partners : extra.partners,
+    copies: [...base.copies, ...extra.copies.filter((c) => !copyTitles.has(c.title))],
   };
 }
 
+function mergeSources({ rich, typed, staff }: CachedSources): RecordModel | undefined {
+  const [base, ...rest] = [rich, typed, staff].filter((m): m is RecordModel => m !== undefined);
+  return base ? rest.reduce(mergeModels, base) : undefined;
+}
+
+// Everything held for this record, staff facts included.
 export function cachedRecord(ref: Pick<RecordRef, "kind" | "id">): RecordModel | undefined {
   const sources = recordCache.get(cacheKey(ref));
   return sources ? mergeSources(sources) : undefined;
+}
+
+// The same, but only once a profile (rich or typed) has been downloaded.
+function cachedProfile(ref: Pick<RecordRef, "kind" | "id">): RecordModel | undefined {
+  const sources = recordCache.get(cacheKey(ref));
+  return sources && (sources.rich || sources.typed) ? mergeSources(sources) : undefined;
 }
 
 // A result row's own view: the fullest version of the record this session has
@@ -591,10 +633,14 @@ function matches(item: SearchItem, ref: RecordRef): boolean {
 // Open a related record inside Raycast: from the session cache when it was
 // already downloaded, otherwise by searching its name (yc has no fetch-by-id
 // for the rich shape) and keeping the result whose type and id match.
+// `fallback` is the row that led here (a YC staff row), shown on its own if
+// the profile search misses; its facts reach the profile through the cache.
 export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fallback?: RecordModel }) {
-  const cached = cachedRecord(recordRef);
+  // Remember the row first, so its facts merge into the profile below.
+  if (fallback) rememberRecords([fallback], "typed");
+  const cached = cachedProfile(recordRef);
   const { data, isLoading, revalidate } = usePromise(
-    (name: string) => runYc<SearchResponse>(["search", name, "--json"]),
+    (name: string) => runYc<SearchResponse>(["search", "--json", "--", name]),
     [recordRef.name],
     {
       execute: !cached,
@@ -606,7 +652,9 @@ export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fa
 
   if (cached) return <RecordDetail model={cached} />;
   if (!data) {
-    return <Detail isLoading={isLoading} navigationTitle={recordRef.name} markdown={`# ${recordRef.name}`} />;
+    return (
+      <Detail isLoading={isLoading} navigationTitle={recordRef.name} markdown={`# ${escapeMarkdown(recordRef.name)}`} />
+    );
   }
   if (!data.ok) {
     if (data.kind === "missing-cli") return <MissingCliDetail onRetry={revalidate} />;
@@ -616,12 +664,14 @@ export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fa
   }
 
   const item = (data.data.items ?? []).find((i) => matches(i, recordRef));
-  if (!item && fallback) return <RecordDetail model={fallback} />;
+  // A miss still shows what the session holds (a staff row), else the fallback.
+  const held = cachedRecord(recordRef) ?? fallback;
+  if (!item && held) return <RecordDetail model={held} />;
   if (!item) {
     return (
       <Detail
         navigationTitle={recordRef.name}
-        markdown={`# ${recordRef.name}\n\nBookface search didn't return this ${recordRef.kind === "user" ? "person" : "company"}. Open it on Bookface instead.`}
+        markdown={`# ${escapeMarkdown(recordRef.name)}\n\nBookface search didn't return this ${recordRef.kind === "user" ? "person" : "company"}. Open it on Bookface instead.`}
         actions={
           <ActionPanel>
             <Action.OpenInBrowser title="Open on Bookface" url={recordRef.url} />
@@ -630,5 +680,7 @@ export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fa
       />
     );
   }
-  return <RecordDetail model={cachedRecord(recordRef) ?? modelFromItem(item)} isLoading={isLoading} />;
+  // Written here too: onData may not have run before this render.
+  rememberRecords([modelFromItem(item)], "rich");
+  return <RecordDetail model={cachedProfile(recordRef) ?? modelFromItem(item)} isLoading={isLoading} />;
 }

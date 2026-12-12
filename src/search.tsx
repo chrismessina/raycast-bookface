@@ -9,6 +9,7 @@ import { ErrorEmpty, MissingCliEmpty, NotAuthedEmpty, UpdateRequiredEmpty } from
 import { filterLabel, RecordListItem, SearchContext } from "./lib/items";
 import {
   modelFromItem,
+  parseLaunchContext,
   RecordScreen,
   rememberRecords,
   type RecordModel,
@@ -57,7 +58,7 @@ type TypedRow = RecordModel & { gen: string; query: string; total: number };
 export default function Command(
   props: LaunchProps<{ arguments: Arguments.Search; launchContext?: SearchLaunchContext }>,
 ) {
-  const context = props.launchContext as SearchLaunchContext | undefined;
+  const context = parseLaunchContext(props.launchContext);
   if (context?.recordRef) return <RecordScreen recordRef={context.recordRef} />;
   if (context?.partner) return <PartnerScreen name={context.partner} />;
   return <SearchList {...props} />;
@@ -110,7 +111,7 @@ function SearchList(props: LaunchProps<{ arguments: Arguments.Search }>) {
   const rich = usePromise(
     async (q: string): Promise<{ query: string; result: YcResult<SearchResponse> }> => ({
       query: q,
-      result: await runYc<SearchResponse>(["search", q, "--json"]),
+      result: await runYc<SearchResponse>(["search", "--json", "--", q]),
     }),
     [debouncedQuery],
     {

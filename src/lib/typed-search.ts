@@ -1,5 +1,5 @@
 import { Color, Icon, type List } from "@raycast/api";
-import { idFromUrl, markdownLinks, parseCsvRecords, type MarkdownLink } from "./csv";
+import { bookfaceRecordId, markdownLinks, parseCsvRecords, type MarkdownLink } from "./csv";
 import {
   avatarIcon,
   companyUrl,
@@ -51,8 +51,8 @@ function label(title: string, text: string | undefined): Meta[] {
 
 function userRefs(cell: string): RecordRef[] {
   return markdownLinks(cell).flatMap((l) => {
-    const id = idFromUrl(l.url);
-    return id && l.url.includes("/user/") ? [{ kind: "user" as const, id, name: l.text, url: l.url }] : [];
+    const id = bookfaceRecordId(l.url, "user");
+    return id ? [{ kind: "user" as const, id, name: l.text, url: l.url }] : [];
   });
 }
 
@@ -117,7 +117,7 @@ function founderModel(r: Record<string, string>): RecordModel {
   // A YC company links to its record inside the extension; others stay text.
   const show = (e: string) => {
     const link = markdownLinks(e)[0];
-    const cid = link && link.url.includes("/company/") ? idFromUrl(link.url) : undefined;
+    const cid = link ? bookfaceRecordId(link.url, "company") : undefined;
     if (link && cid) return `- ${recordMarkdownLink({ kind: "company", id: cid, name: link.text, url: link.url })}`;
     return `- ${link?.text ?? e}`;
   };
@@ -127,7 +127,7 @@ function founderModel(r: Record<string, string>): RecordModel {
   const related: RecordRef[] = [];
   for (const e of [...current, ...experiences(r.past_experiences)]) {
     const link = markdownLinks(e)[0];
-    const cid = link && link.url.includes("/company/") ? idFromUrl(link.url) : undefined;
+    const cid = link ? bookfaceRecordId(link.url, "company") : undefined;
     if (link && cid && !related.some((x) => x.id === cid)) {
       related.push({ kind: "company", id: cid, name: link.text, url: link.url });
     }
@@ -160,9 +160,9 @@ function postModel(r: Record<string, string>): RecordModel {
   const company = firstLink(r["user.company.link"] ?? "");
   const posted = r.posted_at ? relativeDate(r.posted_at) : "";
   const related: RecordRef[] = [];
-  const authorId = author ? idFromUrl(author.url) : undefined;
+  const authorId = author ? bookfaceRecordId(author.url, "user") : undefined;
   if (author && authorId) related.push({ kind: "user", id: authorId, name: author.text, url: author.url });
-  const companyId = company ? idFromUrl(company.url) : undefined;
+  const companyId = company ? bookfaceRecordId(company.url, "company") : undefined;
   if (company && companyId) related.push({ kind: "company", id: companyId, name: company.text, url: company.url });
   const accessories: List.Item.Accessory[] = [];
   if (r.views_count) accessories.push({ text: `${Number(r.views_count).toLocaleString()} views` });
@@ -258,7 +258,7 @@ export type StaffMember = {
 // (Garry Tan: id 678, link /user/678), but only the link is the user id.
 function userRefFromLink(link: string | undefined, name: string): RecordRef | undefined {
   const url = link ? firstLink(link)?.url : undefined;
-  const id = url && url.includes("/user/") ? idFromUrl(url) : undefined;
+  const id = url ? bookfaceRecordId(url, "user") : undefined;
   return url && id ? { kind: "user", id, name, url } : undefined;
 }
 

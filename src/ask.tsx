@@ -108,7 +108,7 @@ function AskForm() {
 
 function AnswerView({ question }: { question: string }) {
   const { data, isLoading, error, revalidate } = useCachedPromise(
-    (q: string) => runYc<AgentResponse>(["agent", q, "--json"]),
+    (q: string) => runYc<AgentResponse>(["agent", "--json", "--", q]),
     [question],
     { keepPreviousData: true },
   );
