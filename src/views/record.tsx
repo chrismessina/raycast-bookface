@@ -174,7 +174,7 @@ export function RecordScreen({
       />
     );
   }
-  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
+  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} root={root} />;
   if (item)
     return <RecordDetail model={cachedProfile(recordRef) ?? modelFromItem(item)} isLoading={isLoading} root={root} />;
 
@@ -225,7 +225,7 @@ export function PartnerScreen({ name, root }: { name: string; root?: boolean }) 
     return (
       <Detail isLoading={isLoading} navigationTitle={root ? undefined : name} markdown={`# ${escapeMarkdown(name)}`} />
     );
-  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
+  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} root={root} />;
 
   const models = data.data.models;
   if (models.length === 1) return staffTarget(models[0], root);

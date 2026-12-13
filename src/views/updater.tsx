@@ -33,7 +33,12 @@ async function readYcVersion(binary: string): Promise<string | null> {
 // `onRetry` is passed when rendered directly as a command's gate landing (vs.
 // pushed): it re-runs the command's own fetch so a successful update drops the
 // user back into working state.
-export function UpdateYcCli({ gate, onRetry }: { gate?: VersionGate; onRetry?: () => void } = {}) {
+// `root`: rendered directly by a command, which Raycast already titles.
+export function UpdateYcCli({
+  gate,
+  onRetry,
+  root,
+}: { gate?: VersionGate; onRetry?: () => void; root?: boolean } = {}) {
   const ycPath = resolveYcPath();
   const [updating, setUpdating] = useState(false);
   const [result, setResult] = useState<string | null>(null);
@@ -152,7 +157,7 @@ export function UpdateYcCli({ gate, onRetry }: { gate?: VersionGate; onRetry?: (
   return (
     <Detail
       isLoading={checkingVersion || updating}
-      navigationTitle={gate ? "Update Required" : "Update YC CLI"}
+      navigationTitle={root ? undefined : gate ? "Update Required" : "Update YC CLI"}
       markdown={markdown}
       actions={
         <ActionPanel>

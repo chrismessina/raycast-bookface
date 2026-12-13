@@ -14,7 +14,7 @@ export default function Command() {
 
   if (!data) return <Detail isLoading={isLoading} markdown="" />;
 
-  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
+  if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} root />;
 
   const me = data.data;
   const profileUrl = userUrl(me.id);

@@ -210,14 +210,22 @@ export function ErrorDetail({
 }
 
 // The full-screen view for any failed CLI call, by kind.
-export function YcFailureDetail({ failure, onRetry }: { failure: YcFailure; onRetry: () => void }) {
+export function YcFailureDetail({
+  failure,
+  onRetry,
+  root,
+}: {
+  failure: YcFailure;
+  onRetry: () => void;
+  root?: boolean;
+}) {
   switch (failure.kind) {
     case "missing-cli":
       return <MissingCliDetail onRetry={onRetry} />;
     case "not-authed":
       return <NotAuthedDetail onRetry={onRetry} />;
     case "update-required":
-      return <UpdateYcCli gate={failure.gate} onRetry={onRetry} />;
+      return <UpdateYcCli gate={failure.gate} onRetry={onRetry} root={root} />;
     default:
       return <ErrorDetail message={failure.message} rateLimited={failure.rateLimited} onRetry={onRetry} />;
   }
