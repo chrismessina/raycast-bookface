@@ -14,6 +14,7 @@
 - Shows "Searching Bookface…" while results load, instead of "No Results".
 - Debug Logging now includes the CLI's response (truncated, with sensitive values redacted).
 - CSV export now saves every match, as sequential files of up to 1,000 rows each (`yc-fintech-yc-companies-2026-12-08-143205-part-1.csv`, …), with a live row counter. Before, it saved only the first 10 rows. **Copy as CSV** copies the first 1,000 rows.
+- When an export finishes, its toast offers **Show in Finder** (⌘O) and **Copy Path** (⌃⌘C).
 - **Export YC Companies** now leaves out non-YC companies; **Export Non-YC Companies** is available separately.
 - Fewer rate-limit errors: a record already loaded opens with no new request, identical requests in flight are made once, and a short rate limit is waited out before any error shows. A longer one shows a **Rate Limited** screen with **Reload** first.
 - A post, deal, or Startup Library article you open again shows everything earlier searches returned for it. For example, a post found under **All** still shows its top comment when you open it from **Posts**.

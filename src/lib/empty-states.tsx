@@ -1,5 +1,6 @@
 import { Action, ActionPanel, Detail, Icon, Keyboard, List } from "@raycast/api";
 import { UpdateYcCli } from "../views/updater";
+import { codeBlock } from "./format";
 import { INSTALL_COMMAND, LOGIN_COMMAND, stripAnsi, UPDATE_COMMAND, type VersionGate, type YcFailure } from "./yc";
 
 // Shared title + lead so the List (EmptyView) and Detail variants of the
@@ -192,7 +193,7 @@ export function ErrorDetail({
   const clean = stripAnsi(message);
   const markdown = rateLimited
     ? `# Rate Limited\n\nBookface limits how fast the YC CLI can make requests. ${clean}`
-    : `# Something went wrong\n\n\`\`\`\n${clean}\n\`\`\``;
+    : `# Something went wrong\n\n${codeBlock(clean)}`;
   return (
     <Detail
       markdown={markdown}

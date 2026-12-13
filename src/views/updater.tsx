@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Action, ActionPanel, Clipboard, Detail, Icon, Keyboard, showToast, Toast } from "@raycast/api";
 import { useExec } from "@raycast/utils";
 import { MissingCliDetail } from "../lib/empty-states";
+import { codeBlock } from "../lib/format";
 import { resolveYcPath, stripAnsi, truncate, type VersionGate } from "../lib/yc";
 
 // `yc -v` prints just the bare version, e.g. "0.0.8".
@@ -99,7 +100,7 @@ export function UpdateYcCli({ gate, onRetry }: { gate?: VersionGate; onRetry?: (
     } catch (raw) {
       const err = raw as Error & { stdout?: string; stderr?: string };
       const message = truncate(stripAnsi(err.stderr || err.stdout || err.message || "Unknown error").trim(), 500);
-      setResult(`# Update Failed\n\n\`\`\`\n${message}\n\`\`\``);
+      setResult(`# Update Failed\n\n${codeBlock(message)}`);
       toast.style = Toast.Style.Failure;
       toast.title = "Update failed";
       toast.message = message;

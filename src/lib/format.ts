@@ -59,3 +59,11 @@ const STATUS_COLORS: Record<string, Color> = {
 export function statusTag(status: string): { text: string; color?: Color } {
   return { text: status.charAt(0).toUpperCase() + status.slice(1), color: STATUS_COLORS[status.toLowerCase()] };
 }
+
+// A fenced code block one backtick longer than the longest run in the text,
+// so text that itself contains ``` cannot close the fence early.
+export function codeBlock(text: string, language = ""): string {
+  const longest = [...text.matchAll(/`+/g)].reduce((max, run) => Math.max(max, run[0].length), 0);
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}${language}\n${text}\n${fence}`;
+}

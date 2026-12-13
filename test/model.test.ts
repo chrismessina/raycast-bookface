@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeMarkdown, markdownLink, relativeDate, specified, statusTag } from "../src/lib/format";
+import { codeBlock, escapeMarkdown, markdownLink, relativeDate, specified, statusTag } from "../src/lib/format";
 import { detailsGroup, parseLaunchContext, partnerMeta } from "../src/lib/model";
 
 describe("markdownLink", () => {
@@ -79,5 +79,16 @@ describe("detailsGroup", () => {
     expect(detailsGroup("knowledge_base")).toBe("startup_library");
     expect(detailsGroup("company")).toBe("company");
     expect(detailsGroup("staff")).toBe("staff");
+  });
+});
+
+describe("codeBlock", () => {
+  it("fences plain text with three backticks and an optional language", () => {
+    expect(codeBlock("exit 1")).toBe("```\nexit 1\n```");
+    expect(codeBlock("{}", "json")).toBe("```json\n{}\n```");
+  });
+
+  it("outgrows the longest backtick run so the body cannot close the fence", () => {
+    expect(codeBlock("before ``` after")).toBe("````\nbefore ``` after\n````");
   });
 });

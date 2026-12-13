@@ -66,7 +66,19 @@ export function ExportCsvActions() {
       toast.title = `Exported ${countOf(result.rows, "row")}`;
       toast.message =
         written.length > 1 ? `${countOf(written.length, "file")} in ~/Downloads` : written[0].replace(homedir(), "~");
-      toast.primaryAction = { title: "Show in Finder", onAction: () => showInFinder(written[0]) };
+      toast.primaryAction = {
+        title: "Show in Finder",
+        shortcut: { modifiers: ["cmd"], key: "o" },
+        onAction: () => showInFinder(written[0]),
+      };
+      toast.secondaryAction = {
+        title: written.length > 1 ? "Copy Paths" : "Copy Path",
+        shortcut: Keyboard.Shortcut.Common.CopyPath,
+        onAction: async (t) => {
+          await Clipboard.copy(written.join("\n"));
+          t.message = written.length > 1 ? "Paths copied to clipboard" : "Path copied to clipboard";
+        },
+      };
     } catch (error) {
       const saved = written.length > 0 ? `Saved ${countOf(written.length, "file")} before it stopped.` : undefined;
       failToast(toast, error, {
