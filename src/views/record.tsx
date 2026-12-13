@@ -97,11 +97,13 @@ export function CopyActions({ model }: { model: RecordModel }) {
   );
 }
 
-export function RecordDetail({ model, isLoading }: { model: RecordModel; isLoading?: boolean }) {
+// `root`: the command returned this view directly (a deeplink), so Raycast
+// already titles it and a navigationTitle would be redundant.
+export function RecordDetail({ model, isLoading, root }: { model: RecordModel; isLoading?: boolean; root?: boolean }) {
   return (
     <Detail
       isLoading={isLoading}
-      navigationTitle={model.title}
+      navigationTitle={root ? undefined : model.title}
       markdown={model.markdown}
       metadata={<RecordMetadata M={Detail.Metadata} metadata={model.metadata} url={model.url} />}
       actions={
@@ -135,7 +137,15 @@ function matches(item: SearchItem, ref: RecordRef): boolean {
 // for the rich shape) and keeping the result whose type and id match.
 // `fallback` is the row that led here (a YC staff row), shown on its own if
 // the profile search misses; its facts reach the profile through the cache.
-export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fallback?: RecordModel }) {
+export function RecordScreen({
+  recordRef,
+  fallback,
+  root,
+}: {
+  recordRef: RecordRef;
+  fallback?: RecordModel;
+  root?: boolean;
+}) {
   // Before the cache read below, so the row's facts merge into the profile.
   useMemo(() => {
     if (fallback) rememberRecords([fallback], "typed");
@@ -154,21 +164,26 @@ export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fa
     return items.find((i) => matches(i, recordRef));
   }, [data, recordRef.kind, recordRef.id]);
 
-  if (cached) return <RecordDetail model={cached} />;
+  if (cached) return <RecordDetail model={cached} root={root} />;
   if (!data) {
     return (
-      <Detail isLoading={isLoading} navigationTitle={recordRef.name} markdown={`# ${escapeMarkdown(recordRef.name)}`} />
+      <Detail
+        isLoading={isLoading}
+        navigationTitle={root ? undefined : recordRef.name}
+        markdown={`# ${escapeMarkdown(recordRef.name)}`}
+      />
     );
   }
   if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
-  if (item) return <RecordDetail model={cachedProfile(recordRef) ?? modelFromItem(item)} isLoading={isLoading} />;
+  if (item)
+    return <RecordDetail model={cachedProfile(recordRef) ?? modelFromItem(item)} isLoading={isLoading} root={root} />;
 
   // A miss still shows what the session holds (a staff row), else the fallback.
   const held = cachedRecord(recordRef) ?? fallback;
-  if (held) return <RecordDetail model={held} />;
+  if (held) return <RecordDetail model={held} root={root} />;
   return (
     <Detail
-      navigationTitle={recordRef.name}
+      navigationTitle={root ? undefined : recordRef.name}
       markdown={`# ${escapeMarkdown(recordRef.name)}\n\nBookface search didn't return this ${recordRef.kind === "user" ? "person" : "company"}. Open it on Bookface instead.`}
       actions={
         <ActionPanel>
@@ -180,14 +195,18 @@ export function RecordScreen({ recordRef, fallback }: { recordRef: RecordRef; fa
 }
 
 // A staff row opens the person's full profile, falling back to the row itself.
-export function staffTarget(model: RecordModel): ReactElement {
-  return model.ref ? <RecordScreen recordRef={model.ref} fallback={model} /> : <RecordDetail model={model} />;
+export function staffTarget(model: RecordModel, root = false): ReactElement {
+  return model.ref ? (
+    <RecordScreen recordRef={model.ref} fallback={model} root={root} />
+  ) : (
+    <RecordDetail model={model} root={root} />
+  );
 }
 
 // A YC partner named only by first name ("Gustaf"), as companies and founders
 // list them. Resolved through the staff search: one match opens the profile,
 // several show a list to choose from.
-export function PartnerScreen({ name }: { name: string }) {
+export function PartnerScreen({ name, root }: { name: string; root?: boolean }) {
   const { data, isLoading, revalidate } = usePromise(
     async (q: string) => {
       const spec = TYPED_SEARCH.staff;
@@ -202,15 +221,18 @@ export function PartnerScreen({ name }: { name: string }) {
     },
   );
 
-  if (!data) return <Detail isLoading={isLoading} navigationTitle={name} markdown={`# ${escapeMarkdown(name)}`} />;
+  if (!data)
+    return (
+      <Detail isLoading={isLoading} navigationTitle={root ? undefined : name} markdown={`# ${escapeMarkdown(name)}`} />
+    );
   if (!data.ok) return <YcFailureDetail failure={data} onRetry={revalidate} />;
 
   const models = data.data.models;
-  if (models.length === 1) return staffTarget(models[0]);
+  if (models.length === 1) return staffTarget(models[0], root);
   if (models.length === 0) {
     return (
       <Detail
-        navigationTitle={name}
+        navigationTitle={root ? undefined : name}
         markdown={`# ${escapeMarkdown(name)}\n\nThe YC staff search found no partner named "${escapeMarkdown(name)}".`}
         actions={
           <ActionPanel>
@@ -221,7 +243,7 @@ export function PartnerScreen({ name }: { name: string }) {
     );
   }
   return (
-    <List navigationTitle={`Partners named ${name}`}>
+    <List navigationTitle={root ? undefined : `Partners named ${name}`}>
       {models.map((m) => (
         <List.Item
           key={modelKey(m)}

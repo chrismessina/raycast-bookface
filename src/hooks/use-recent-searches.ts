@@ -1,6 +1,6 @@
 import { showError } from "@chrismessina/raycast-kit";
 import { useCallback, useEffect, useState } from "react";
-import { LocalStorage } from "@raycast/api";
+import { Alert, confirmAlert, LocalStorage } from "@raycast/api";
 
 export type RecentSearch = {
   query: string;
@@ -37,11 +37,11 @@ export function useRecentSearches(
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    let cancelled = false;
+    let canceled = false;
     (async () => {
       try {
         const stored = await LocalStorage.getItem<string>(storageKey);
-        if (cancelled) return;
+        if (canceled) return;
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed)) {
@@ -53,11 +53,11 @@ export function useRecentSearches(
       } catch {
         // Corrupt storage falls back to empty state.
       } finally {
-        if (!cancelled) setIsLoading(false);
+        if (!canceled) setIsLoading(false);
       }
     })();
     return () => {
-      cancelled = true;
+      canceled = true;
     };
   }, [storageKey, limit]);
 
@@ -110,6 +110,12 @@ export function useRecentSearches(
   );
 
   const clearRecentSearches = useCallback(async () => {
+    const confirmed = await confirmAlert({
+      title: "Clear All Recents?",
+      message: "This can't be undone.",
+      primaryAction: { title: "Clear", style: Alert.ActionStyle.Destructive },
+    });
+    if (!confirmed) return;
     try {
       await LocalStorage.removeItem(storageKey);
       setRecentSearches([]);

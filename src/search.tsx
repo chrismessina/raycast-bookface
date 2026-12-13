@@ -57,8 +57,8 @@ export default function Command(
   props: LaunchProps<{ arguments: Arguments.Search; launchContext?: SearchLaunchContext }>,
 ) {
   const context = parseLaunchContext(props.launchContext);
-  if (context?.recordRef) return <RecordScreen recordRef={context.recordRef} />;
-  if (context?.partner) return <PartnerScreen name={context.partner} />;
+  if (context?.recordRef) return <RecordScreen recordRef={context.recordRef} root />;
+  if (context?.partner) return <PartnerScreen name={context.partner} root />;
   return <SearchList {...props} />;
 }
 
