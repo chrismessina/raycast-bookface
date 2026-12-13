@@ -48,6 +48,20 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
+// A cell a spreadsheet would run as a formula gets a leading "'". yc guards
+// some cells itself, but not every formula prefix, so exports guard again.
+function guardCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+// Re-serialize CSV text with every formula-led cell neutralized.
+export function guardCsvFormulas(text: string): string {
+  return parseCsv(text)
+    .map((row) => row.map(guardCell).join(",") + "\n")
+    .join("");
+}
+
 // Rows as objects keyed by the header line. Missing trailing cells are "".
 export function parseCsvRecords(text: string): Record<string, string>[] {
   const [header, ...rows] = parseCsv(text);

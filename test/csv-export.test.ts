@@ -42,6 +42,13 @@ beforeEach(() => {
 });
 
 describe("exportTypedSearchCsv", () => {
+  it("neutralizes formula cells in every chunk it hands out", async () => {
+    pages.push({ ok: true, data: { csv: "id,note\n1,=cmd|' /C calc'!A0", count: 1, total: 1 } });
+    const onChunk = vi.fn(async () => {});
+    await exportTypedSearchCsv("q", spec, handlers(onChunk));
+    expect(onChunk).toHaveBeenCalledWith(expect.objectContaining({ csv: "id,note\n1,'=cmd|' /C calc'!A0\n" }));
+  });
+
   it("splits 1,343 rows into a 1,000-row file and a 343-row file, each with a header", async () => {
     for (let p = 0; p < 6; p++) pages.push(page(p * 200, 200, 1343));
     pages.splice(6, 0); // the 7th page is short

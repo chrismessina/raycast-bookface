@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { showError } from "@chrismessina/raycast-kit";
 import { Alert, Clipboard, confirmAlert, showToast, Toast } from "@raycast/api";
-import { showFailureToast } from "@raycast/utils";
 import { INSTALL_COMMAND, isUnauthedMessage, resolveYcPath, stripAnsi, truncate } from "./lib/yc";
 
 const execFileAsync = promisify(execFile);
@@ -12,7 +12,7 @@ const execFileAsync = promisify(execFile);
 export default async function Command() {
   const binary = resolveYcPath();
   if (!binary) {
-    await showFailureToast(new Error("YC CLI not found."), {
+    await showError(new Error("YC CLI not found."), {
       title: "YC CLI not found",
       message: `Install it with: ${INSTALL_COMMAND}`,
     });

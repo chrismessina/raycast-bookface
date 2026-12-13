@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookfaceRecordId, cleanCell, markdownLinks, parseCsv, parseCsvRecords } from "../src/lib/csv";
+import { bookfaceRecordId, cleanCell, guardCsvFormulas, markdownLinks, parseCsv, parseCsvRecords } from "../src/lib/csv";
 
 describe("parseCsv", () => {
   it("reads quoted fields with doubled quotes, commas and newlines", () => {
@@ -70,5 +70,29 @@ describe("bookfaceRecordId", () => {
     expect(bookfaceRecordId("http://bookface.ycombinator.com/user/1", "user")).toBeUndefined();
     expect(bookfaceRecordId("https://bookface.ycombinator.com/user/1/edit", "user")).toBeUndefined();
     expect(bookfaceRecordId("not a url", "user")).toBeUndefined();
+  });
+});
+
+describe("guardCsvFormulas", () => {
+  it("prefixes a quote to every cell a spreadsheet would run as a formula", () => {
+    expect(guardCsvFormulas("name,note\n=1+1,+2\n-3,@SUM(A1)\n")).toBe("name,note\n'=1+1,'+2\n'-3,'@SUM(A1)\n");
+  });
+
+  it("guards tab- and carriage-return-led cells, quoting them as CSV requires", () => {
+    expect(guardCsvFormulas('a\n"\t=x"\n')).toBe("a\n'\t=x\n");
+    expect(guardCsvFormulas('a\n"\r=x"\n')).toBe('a\n"\'\r=x"\n');
+  });
+
+  it("keeps quoting, embedded quotes, commas and newlines intact", () => {
+    const text = 'a,b\n"=HYPERLINK(""http://x"",""y"")","one, two\nthree"\n';
+    expect(parseCsv(guardCsvFormulas(text))).toEqual([
+      ["a", "b"],
+      ['\'=HYPERLINK("http://x","y")', "one, two\nthree"],
+    ]);
+  });
+
+  it("leaves ordinary cells and yc's own quote-guarded cells alone", () => {
+    const text = "id,url\n1,'https://example.com/a.png\n";
+    expect(guardCsvFormulas(text)).toBe(text);
   });
 });

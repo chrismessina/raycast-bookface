@@ -1,6 +1,6 @@
+import { showError } from "@chrismessina/raycast-kit";
 import { useCallback, useEffect, useState } from "react";
 import { LocalStorage } from "@raycast/api";
-import { showFailureToast } from "@raycast/utils";
 
 export type RecentSearch = {
   query: string;
@@ -92,7 +92,7 @@ export function useRecentSearches(
         // an optimistic in-memory entry that vanishes on next launch.
         await persist(next);
       } catch (err) {
-        await showFailureToast(err, { title: "Failed to save recent" });
+        await showError(err, { title: "Failed to save recent" });
       }
     },
     [recentSearches, limit, persist, collapsePrefixes],
@@ -103,7 +103,7 @@ export function useRecentSearches(
       try {
         await persist(recentSearches.filter((s) => s.query !== query));
       } catch (err) {
-        await showFailureToast(err, { title: "Failed to remove recent" });
+        await showError(err, { title: "Failed to remove recent" });
       }
     },
     [recentSearches, persist],
@@ -114,7 +114,7 @@ export function useRecentSearches(
       await LocalStorage.removeItem(storageKey);
       setRecentSearches([]);
     } catch (err) {
-      await showFailureToast(err, { title: "Failed to clear recents" });
+      await showError(err, { title: "Failed to clear recents" });
     }
   }, [storageKey]);
 

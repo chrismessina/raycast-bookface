@@ -1,5 +1,6 @@
 import { getErrorMessage } from "@chrismessina/raycast-kit/errors";
 import { logger } from "@chrismessina/raycast-logger";
+import { guardCsvFormulas } from "./csv";
 import { CSV_PAGE_SIZE, runTypedCsvPage, type CsvSpec } from "./typed-search";
 import type { Me } from "./types";
 import { cliState, runYc, sameCliState, sleep, type CliState } from "./yc";
@@ -131,7 +132,7 @@ export async function exportTypedSearchCsv(
     if (chunkRows === 0) return true;
     chunks++;
     const keepGoing = await handlers.onChunk({
-      csv: `${header}\n${chunkBody}`,
+      csv: guardCsvFormulas(`${header}\n${chunkBody}`),
       rows: chunkRows,
       index: chunks,
       total,
