@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RecordModel } from "../src/lib/model";
+// The login the cache checks on every read and write; a test changes it to
+// stand in for `yc login` / `yc logout` in a terminal.
+const login = vi.hoisted(() => ({ current: "credentials-a" as string | undefined }));
+vi.mock("../src/lib/yc", () => ({ loginFingerprint: () => login.current }));
+
 import { cachedProfile, cachedRecord, heldRecord, mergeModels, rememberRecords } from "../src/lib/record-cache";
 
 // The cache is module state for the whole command, so each test uses its own ids.
@@ -109,5 +114,31 @@ describe("the session cache", () => {
   it("skips a content row without a usable id", () => {
     rememberRecords([model({ kind: "deal", id: Number("x"), markdown: "# NaN" })], "typed");
     expect(heldRecord(model({ kind: "deal", id: Number("x") })).markdown).toBe("# T");
+  });
+});
+
+describe("the session cache across logins", () => {
+  it("serves nothing downloaded under a previous login", () => {
+    login.current = "credentials-a";
+    rememberRecords([model({ kind: "company", id: 9001, ref: ref("company", 9001) })], "rich");
+    expect(cachedProfile({ kind: "company", id: 9001 })).toBeDefined();
+
+    login.current = "credentials-b";
+    expect(cachedProfile({ kind: "company", id: 9001 })).toBeUndefined();
+    expect(cachedRecord({ kind: "company", id: 9001 })).toBeUndefined();
+
+    login.current = "credentials-a";
+    expect(cachedProfile({ kind: "company", id: 9001 })).toBeUndefined();
+  });
+
+  it("neither serves nor keeps records while the login can't be read", () => {
+    login.current = "credentials-a";
+    const row = model({ kind: "post", id: 9002 });
+    rememberRecords([row], "rich");
+    login.current = undefined;
+    expect(heldRecord(model({ kind: "post", id: 9002, markdown: "# Row" })).markdown).toBe("# Row");
+    rememberRecords([model({ kind: "company", id: 9003, ref: ref("company", 9003) })], "rich");
+    login.current = "credentials-a";
+    expect(cachedProfile({ kind: "company", id: 9003 })).toBeUndefined();
   });
 });
